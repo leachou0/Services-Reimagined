@@ -29,7 +29,7 @@ pub fn diff(old: &[State], new: &[State]) -> Change {
 }
 /// What the page or a finished action asks of the thread that keeps the list.
 #[derive(Clone, Copy)]
-pub enum Job { Look, Reload { fully: bool } }
+pub enum Job { Look, Reload { fully: bool }, /** Everything, but the page does not say so. */ Details }
 /// Where the facts come from. Tests use their own.
 pub trait Source {
     fn list(&self) -> Result<Vec<Service>, String>;
@@ -73,6 +73,12 @@ impl<S: Source> Keeper<S> {
             self.details.extend(details);
         }
         out
+    }
+    /// Reads everything again after a change that only shows in the details.
+    pub fn reread(&mut self) -> Result<Message, String> {
+        let (function, mut message) = self.reload(true)?;
+        message["fully"] = json!(false);
+        Ok((function, message))
     }
     /// Reads the list again. `fully` also reads all details, otherwise only those of new or changed services.
     pub fn reload(&mut self, fully: bool) -> Result<Message, String> {
@@ -151,6 +157,12 @@ mod tests {
         *k.source.now.borrow_mut() = vec![s("a", "Running", 1), s("b", "Running", 2)];
         let (_, sent) = k.reload(false).unwrap();
         assert_eq!(sent["details"].as_object().unwrap().keys().collect::<Vec<_>>(), ["b"]);
+    }
+    #[test]
+    fn details_can_be_read_again_without_saying_so() {
+        let mut k = keeper(vec![s("a", "Running", 1)]);
+        let (_, sent) = k.reread().unwrap();
+        assert_eq!((sent["details"].as_object().unwrap().len(), &sent["fully"]), (1, &json!(false)));
     }
     #[test]
     fn nothing_new_is_empty() { assert!(diff(&[s("a", "Running", 1)], &[s("a", "Running", 1)]).is_empty()); }

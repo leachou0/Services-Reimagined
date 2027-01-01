@@ -211,6 +211,11 @@ fn registry_recovery(key: &HSTRING) -> Option<Recovery> {
     let text = |value| registry_text(key, value).unwrap_or_default();
     Some(Recovery { program: text("FailureCommand"), message: text("RebootMessage"), on_errors: registry_number(key, "FailureActionsOnNonCrashFailures").is_some_and(|n| n != 0), ..steps })
 }
+/// The same for a service by name, in the window, which may not open every service.
+pub fn recovery_now(id: &str) -> Option<Recovery> {
+    let service = manager().ok().and_then(|m| open(&m, id, SERVICE_QUERY_CONFIG).ok());
+    service.and_then(|s| recovery(&s, id)).or_else(|| registry_recovery(&key(id)))
+}
 /// The complete recovery settings. None if any part cannot be read, so that a gap never looks like a setting.
 pub fn recovery(service: &Handle, id: &str) -> Option<Recovery> {
     let on_errors = extra(service, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, |f: &SERVICE_FAILURE_ACTIONS_FLAG| f.fFailureActionsOnNonCrashFailures.as_bool())?;

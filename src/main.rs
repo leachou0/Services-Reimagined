@@ -93,9 +93,9 @@ fn page_ready(to: Proxy, resting: Arc<AtomicBool>, jobs: Receiver<Job>) {
             let messages = match jobs.recv_timeout(Duration::from_secs(1)) {
                 Ok(first) => {
                     // Several at once become one: the largest of them.
-                    let size = |j: &Job| match j { Job::Look => 0, Job::Reload { fully: false } => 1, Job::Reload { fully: true } => 2 };
+                    let size = |j: &Job| match j { Job::Look => 0, Job::Reload { fully: false } => 1, Job::Details => 2, Job::Reload { fully: true } => 3 };
                     match std::iter::once(first).chain(jobs.try_iter()).max_by_key(size) {
-                        Some(Job::Reload { fully }) => match keeper.reload(fully) {
+                        Some(job @ (Job::Reload { .. } | Job::Details)) => match if let Job::Reload { fully } = job { keeper.reload(fully) } else { keeper.reread() } {
                             Ok(message) => vec![message],
                             Err(e) => { notify(&to, &format!("Windows did not return the services. {e}")); continue }
                         },
@@ -221,7 +221,7 @@ fn run(measure: Option<String>) -> Result<(), String> {
                     "resize" => resize(&window, message["edge"].as_str().unwrap_or("")),
                     "ready" => if let Some(jobs) = waiting.take() { looked = Instant::now(); page_ready(to.clone(), resting.clone(), jobs); },
                     "reload" => { let _ = reload.send(Job::Reload { fully: true }); }
-                    "start" | "stop" | "pause" | "resume" | "restart" | "startup" | "changes" => actions.ask(message),
+                    "start" | "stop" | "pause" | "resume" | "restart" | "startup" | "account" | "recovery" | "accounts" | "changes" => actions.ask(message),
                     "copy" => copy(&to, owner, &message),
                     "folder" => open_folder(to.clone(), message["id"].as_str().unwrap_or("")),
                     "open" => { let (to, name) = (to.clone(), message["what"].as_str().unwrap_or("").to_string()); std::thread::spawn(move || if let Err(e) = shell::open_link(&name) { notify(&to, &e); }); }
