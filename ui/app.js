@@ -25,6 +25,9 @@ for (const svg of document.querySelectorAll('svg[data-icon]')) paint(svg, svg.da
 
 const VIEW_NAMES = { all: 'All services', running: 'Running', stopped: 'Stopped', idle: 'Automatic, not running', auto: 'Automatic', manual: 'Manual', disabled: 'Disabled' };
 const CHIP_NAMES = { other: 'Not from Microsoft', trigger: 'Trigger start', delayed: 'Delayed start' };
+/** Who signed each file, by its path. Null until the first answer. */
+let signatures = null;
+const signOf = (s) => (signatures && Object.hasOwn(signatures, s.file ?? '') ? signatures[s.file] : null);
 let all = [], byId = new Map(), chosen = null, gone = false, shown = [], view = 'all', detailed = false, serial = 0, failure = '';
 /** Services with an action under way, and the startup types chosen but not applied. Both by name in small letters. */
 const work = new Map(), edits = new Map();
@@ -87,7 +90,8 @@ function fillRow(s) {
   s.row.ariaLabel = `${s.name}, ${s.state}, ${Model.startText(s)}`; // rows outside the view are not drawn, so their text alone would not be read
 }
 function addService(data) {
-  const s = Model.prepare({ ...data });
+  const s = Model.prepare({ ...data, signed: null });
+  s.signed = signOf(s);
   s.label = el('b'); s.stateCell = el('span'); s.startCell = el('span'); s.pidCell = el('span', { className: 'pid' });
   s.row = el('div', { className: 'row', id: `row-${serial++}`, role: 'option', ariaSelected: 'false', onclick: () => choose(s) }, s.label, ' ', s.stateCell, ' ', s.startCell, ' ', s.pidCell);
   s.row.service = s;
@@ -98,6 +102,7 @@ function addService(data) {
 }
 function updateService(s, data) {
   Object.assign(s, data);
+  s.signed = signOf(s);
   Model.prepare(s);
   s.marks = null;
   fillRow(s);
@@ -130,7 +135,7 @@ function draw(top) {
 const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; }; // so screen readers hear only real changes
 function count() {
   for (const b of document.querySelectorAll('[data-view]')) b.lastChild.textContent = all.filter(Model.VIEWS[b.dataset.view]).length;
-  if (detailed) for (const c of $('smart').children) { c.disabled = false; c.lastChild.textContent = all.filter(Model.CHIPS[c.dataset.chip]).length; }
+  if (detailed) for (const c of $('smart').children) { if (c.dataset.chip === 'other' && !signatures) continue; c.disabled = false; c.lastChild.textContent = all.filter(Model.CHIPS[c.dataset.chip]).length; }
   const on = all.filter(Model.live).length;
   $('running').textContent = on;
   $('running-bar').style.transform = `scaleX(${all.length ? on / all.length : 0})`;
@@ -171,12 +176,18 @@ function recoverySteps(recovery) {
     ['Start over', !acts || reset === 0xffffffff || !reset ? '' : `After ${Setup.span(reset * 1000)} without a failure`],
     ['Program', Setup.has(recovery, 3) && recovery.program], ['Also', acts && recovery.on_errors ? 'When it stops with an error' : '']];
 }
+/** A signature is proof. "Made by" is only what the file says about itself. */
+function signer(s) {
+  const text = Model.signText(s.signed);
+  if (s.signed?.state === 'broken') return el('span', { className: 'bad', textContent: text });
+  return text === 'Microsoft Windows Hardware Compatibility Publisher' ? el('span', {}, text, none('Microsoft signs drivers of other companies with this name.')) : text;
+}
 function drawDetails(top) {
   const s = chosen, box = $('details');
   if (!s || gone) { box.replaceChildren(el('div', { className: 'blank' }, el('p', { textContent: gone ? 'This service was removed.' : 'Choose a service to see its details.' }))); return; }
   // Redrawing would drop the focus and any selected text. Leave the panel alone if nothing in it changed.
   const stops = Model.dependents(all, s.id).filter((id) => Model.live(find(id)));
-  const key = JSON.stringify([s.id, s.name, s.state, s.pid, s.start, s.delayed, s.path, s.account, s.desktop, s.needs, s.problem, s.about, s.file, s.maker, s.triggers, s.recovery, stops, s.needs.map((n) => Boolean(find(n))), detailed, edits.get(s.id.toLowerCase()), work.has(s.id.toLowerCase())]);
+  const key = JSON.stringify([s.id, s.name, s.state, s.pid, s.start, s.delayed, s.path, s.account, s.desktop, s.needs, s.problem, s.about, s.file, s.maker, s.signed, s.triggers, s.recovery, stops, s.needs.map((n) => Boolean(find(n))), detailed, edits.get(s.id.toLowerCase()), work.has(s.id.toLowerCase())]);
   if (!top && box.key === key) return;
   box.key = key;
   const section = (title, ...content) => [el('h2', { textContent: title }), ...content];
@@ -186,7 +197,7 @@ function drawDetails(top) {
     el('span', { className: stateClass(s), textContent: s.state }),
     el('p', { className: 'story', textContent: s.about || (!detailed ? '' : s.about === '' ? 'No description.' : 'The description could not be read.') }),
     ...(s.problem ? [el('p', { className: 'story', textContent: `Windows could not describe this service: ${s.problem}` })] : []),
-    ...section('General', facts([['Startup', startupEditor(s)], ['PID', s.pid], ['Made by', detailed ? s.maker ?? 'Not stated' : ''], ['Command', s.path], ['File', s.file && !s.path.replaceAll('"', '').toLowerCase().startsWith(s.file.toLowerCase()) ? s.file : '']])),
+    ...section('General', facts([['Startup', startupEditor(s)], ['PID', s.pid], ['Made by', detailed ? s.maker ?? 'Not stated' : ''], ['Signed by', detailed && signer(s)], ['Command', s.path], ['File', s.file && !s.path.replaceAll('"', '').toLowerCase().startsWith(s.file.toLowerCase()) ? s.file : '']])),
     ...section('Log on', facts([['Account', s.account ? Setup.accountLabel(s.account) : 'Not stated'], ['Desktop', s.desktop && 'May show windows']]), changer('account', s, s.account)),
     ...section('If it fails', ...(detailed ? [facts(recoverySteps(s.recovery)), changer('recovery', s, s.recovery)] : [])),
     ...section('Stopping it also stops', ...(stops.length ? links(stops) : [none('Nothing that is running.')])),
@@ -210,6 +221,11 @@ function onDetails(details) {
   for (const s of all) if (Object.hasOwn(details, s.id)) updateService(s, details[s.id]);
   redraw();
   drawn().then(() => { tell('mark', { name: 'details ready' }); tell('measure'); });
+}
+function onSignatures(answers) {
+  signatures = answers;
+  for (const s of all) s.signed = signOf(s);
+  redraw();
 }
 function onChange({ changed, removed }) {
   for (const c of changed) { const s = find(c.id); if (s) { Object.assign(s, c); fillRow(s); } }

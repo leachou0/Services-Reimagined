@@ -13,6 +13,7 @@ mod page;
 mod pipe;
 mod reader;
 mod setting;
+mod trust;
 mod shell;
 mod watch;
 
@@ -89,6 +90,9 @@ fn page_ready(to: Proxy, resting: Arc<AtomicBool>, jobs: Receiver<Job>) {
         let publish = |keeper: &Keeper<watch::Windows>| *now() = (keeper.services.clone(), keeper.details.clone());
         publish(&keeper);
         run_in_page(&to, "onDetails", &watch::details_json(&keeper.details));
+        let signatures = check_signatures(to.clone());
+        let files = |keeper: &Keeper<watch::Windows>| keeper.details.values().map(|d| d.file.clone()).collect::<Vec<_>>();
+        let _ = signatures.send((files(&keeper), false));
         loop {
             let messages = match jobs.recv_timeout(Duration::from_secs(1)) {
                 Ok(first) => {
@@ -108,9 +112,22 @@ fn page_ready(to: Proxy, resting: Arc<AtomicBool>, jobs: Receiver<Job>) {
             };
             if messages.is_empty() { continue; }
             publish(&keeper);
+            if let Some((_, m)) = messages.iter().find(|(f, _)| matches!(*f, "onReload" | "onAdded")) { let _ = signatures.send((files(&keeper), m["fully"] == true)); }
             for (function, value) in messages { run_in_page(&to, function, &value); }
         }
     });
+}
+/// Takes the files to check, and whether to check all of them again. Takes a second or so, and never holds up the list.
+fn check_signatures(to: Proxy) -> Sender<(Vec<String>, bool)> {
+    let (send, asked) = channel::<(Vec<String>, bool)>();
+    std::thread::spawn(move || {
+        let mut checked = trust::Checked::default();
+        while let Ok((mut files, mut again)) = asked.recv() {
+            for (newer, all) in asked.try_iter() { files = newer; again |= all; }
+            if let Some(answers) = checked.update(&files, again, trust::check) { run_in_page(&to, "onSignatures", &answers); }
+        }
+    });
+    send
 }
 /// What actions.rs needs from the app.
 struct Here { to: Mutex<Proxy>, jobs: Sender<Job> }

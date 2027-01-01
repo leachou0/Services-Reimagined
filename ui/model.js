@@ -8,6 +8,13 @@ const Model = (() => {
   const live = (s) => s.state !== 'Stopped';
   const startText = (s) => (s.start ? s.start + (s.delayed ? ' (delayed)' : s.triggers && s.start !== 'Disabled' ? ' (trigger)' : '') : 'Unavailable');
 
+  const UNSIGNED = {
+    unsigned: 'Nobody. The file has no signature', broken: 'The file was changed after it was signed', unproven: 'Signed, but Windows cannot confirm by whom', missing: 'The file is missing',
+    hidden: 'Not known. It runs in svchost.exe, and Windows does not say from which file', unknown: 'Could not be checked',
+  };
+  /** Who signed the file, or why that is not known. Null while it is being checked. */
+  const signText = (signed) => (!signed ? 'Checking…' : signed.state === 'valid' ? signed.signer : UNSIGNED[signed.state] ?? UNSIGNED.unknown);
+
   const VIEWS = {
     all: () => true,
     running: live,
@@ -17,7 +24,7 @@ const Model = (() => {
     manual: (s) => s.start === 'Manual',
     disabled: (s) => s.start === 'Disabled',
   };
-  const CHIPS = { other: (s) => !/microsoft/i.test(s.maker ?? ''), trigger: (s) => s.triggers > 0, delayed: (s) => Boolean(s.delayed) };
+  const CHIPS = { other: (s) => !s.signed?.microsoft, trigger: (s) => s.triggers > 0, delayed: (s) => Boolean(s.delayed) };
   const ORDERS = {
     name: () => 0,
     state: (a, b) => collator.compare(a.state, b.state),
@@ -69,6 +76,6 @@ const Model = (() => {
     }
     return out;
   }
-  return { fold, prepare, split, find, hits, dependents, live, startText, VIEWS, CHIPS };
+  return { fold, prepare, split, find, hits, dependents, live, startText, signText, VIEWS, CHIPS };
 })();
 if (typeof module !== 'undefined') module.exports = Model;

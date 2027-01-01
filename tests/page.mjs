@@ -51,7 +51,7 @@ const check = (name, got, want = true) => {
 };
 const call = (name, value) => js(`${name}(${JSON.stringify(value)})`);
 const visit = async (where) => { await cdp('Page.navigate', { url: home + where }); for (let i = 0; i < 40 && await js('sent.some((m) => m.do === "ready")') !== true; i++) await sleep(50); };
-const fresh = async () => { await visit('/'); await call('onDetails', Object.fromEntries(LIST.map((s) => [s.id, D()]))); };
+const fresh = async () => { await visit('/'); await call('onDetails', Object.fromEntries(LIST.map((s) => [s.id, D({ file: `C:\\${s.id}.dll` })]))); };
 const shot = async (name) => { if (!shots) return; fs.mkdirSync(shots, { recursive: true }); await sleep(300); fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); };
 await cdp('Runtime.enable'); await cdp('Page.enable');
 await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'window.sent = []; window.ipc = { postMessage: (m) => sent.push(JSON.parse(m)) };' });
@@ -68,6 +68,16 @@ check('a removed service says so', await js('$("details").textContent'), 'This s
 await call('onAdded', { services: [S('New')], details: { New: D({ about: null, recovery: null }) } });
 await js('choose(find("New"))');
 check('unread facts are not called empty', await js('["The description could not be read.", "Could not be read"].every((t) => $("details").textContent.includes(t)) && !/Do nothing|No description/.test($("details").textContent)'));
+await fresh();
+const signature = () => js('[...$("details").querySelectorAll("dt")].find((d) => d.textContent === "Signed by")?.nextSibling.textContent');
+await js('choose(find("Base"))');
+check('the signature is checked in the background', [await signature(), await js('document.querySelector("[data-chip=other]").disabled')], ['Checking…', true]);
+await call('onSignatures', { 'C:\\Base.dll': { state: 'valid', signer: 'Microsoft Windows', microsoft: true }, 'C:\\User.dll': { state: 'valid', signer: 'Microsoft Windows Hardware Compatibility Publisher', microsoft: false }, 'C:\\Off.dll': { state: 'broken', microsoft: false } });
+check('then it is shown, and the filter goes by it', [await signature(), await js('document.querySelector("[data-chip=other]").lastChild.textContent')], ['Microsoft Windows', String(LIST.length - 1)]);
+await js('choose(find("User"))'); check('a driver signed for another company says so', (await signature()).endsWith('Microsoft signs drivers of other companies with this name.'));
+await js('choose(find("Off"))'); check('a changed file says so', await signature(), 'The file was changed after it was signed');
+await js(`onReload({ services: ${JSON.stringify(LIST)}, details: {}, fully: false })`);
+check('a reload keeps it', await signature(), 'The file was changed after it was signed');
 await visit('/broken');
 check('a failed read says why', await js('$("shown").textContent'), 'Windows did not return the services. Access is denied.');
 

@@ -40,6 +40,7 @@ mark { border-radius: 3px; background: color-mix(in srgb, var(--accent) 34%, tra
 #details dl { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 6px 10px; font-size: 13px; }
 #details dt { color: var(--soft); }
 #details dd { margin: 0; overflow-wrap: anywhere; }
+#details .bad { color: var(--red); }
 #details .none { color: var(--soft); font-size: 13px; }
 #details .link { display: block; max-width: 100%; margin-bottom: 4px; text-align: left; }
 .blank { display: grid; place-content: center; height: 100%; text-align: center; color: var(--soft); }

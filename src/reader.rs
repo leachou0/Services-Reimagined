@@ -304,7 +304,8 @@ fn detail(manager: Option<&Handle>, s: &Service, makers: &mut HashMap<String, Op
 }
 /// Services inside svchost.exe live in a DLL of their own. That file says who made them.
 fn service_dll(id: &str) -> Option<String> {
-    let read = |id: &str| registry_text(&HSTRING::from(format!("{}\\Parameters", key(id))), "ServiceDll");
+    // Usually under Parameters. Some have it directly under their own key.
+    let read = |id: &str| registry_text(&HSTRING::from(format!("{}\\Parameters", key(id))), "ServiceDll").or_else(|| registry_text(&key(id), "ServiceDll"));
     read(id).or_else(|| template(id).and_then(read))
 }
 /// The program in a command line such as `"C:\a b\c.exe" -k x`.
@@ -347,6 +348,12 @@ fn company(file: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_dll_named_outside_parameters_is_found() {
+        // DoSvc of Windows 11 keeps it directly under its own key.
+        if registry_text(&key("DoSvc"), "ServiceDll").is_none() { return; }
+        assert!(service_dll("DoSvc").is_some_and(|f| f.to_lowercase().ends_with("dosvc.dll")));
+    }
     #[test]
     fn programs_are_found_in_command_lines() {
         assert_eq!(program(r#""C:\a b\c.exe" -k x"#), r"C:\a b\c.exe");

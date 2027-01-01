@@ -39,8 +39,15 @@ pub fn give_up_later() {
 pub fn dump() {
     let out = match reader::list() {
         Ok(list) => {
-            let details: Map<String, Value> = reader::details(&list).iter().map(|(id, d)| (id.clone(), d.to_json())).collect();
-            json!({ "list": list.iter().map(|s| s.to_json()).collect::<Vec<_>>(), "details": details })
+            let details = reader::details(&list);
+            let began = std::time::Instant::now();
+            let files: Vec<String> = details.values().map(|d| d.file.clone()).collect();
+            let signatures = crate::trust::Checked::default().update(&files, false, crate::trust::check);
+            // As a list: PowerShell cannot read names that differ only in case.
+            let signatures: Vec<Value> = signatures.iter().flat_map(|s| s.as_object()).flatten().map(|(file, s)| json!({ "file": file, "is": s })).collect();
+            let took = began.elapsed().as_millis() as u64;
+            let details: Map<String, Value> = details.iter().map(|(id, d)| (id.clone(), d.to_json())).collect();
+            json!({ "signatures": signatures, "signatures_ms": took, "list": list.iter().map(|s| s.to_json()).collect::<Vec<_>>(), "details": details })
         }
         Err(e) => json!({ "error": e }),
     };

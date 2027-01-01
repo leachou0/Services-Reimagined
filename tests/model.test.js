@@ -11,6 +11,16 @@ test('every word must match', () => assert.deepEqual(ids({ query: 'print fax' })
 test('PID matches only as a whole', () => { assert.deepEqual(ids({ query: '47' }), ['Spooler']); assert.deepEqual(ids({ query: '4' }), []); });
 test('search characters are plain text', () => assert.deepEqual(ids({ query: '(rpc)' }), ['RpcSs']));
 test('automatic but not running', () => assert.deepEqual(ids({ view: 'idle' }), ['Isi']));
+test('only a proven signature of Microsoft counts as from Microsoft', () => {
+  const signed = { a: { state: 'valid', signer: 'Microsoft Windows', microsoft: true }, b: { state: 'valid', signer: 'Acme', microsoft: false }, c: { state: 'hidden', microsoft: false }, d: null };
+  const four = Object.entries(signed).map(([id, s]) => S(id, id, { maker: 'Microsoft Corporation', signed: s }));
+  assert.deepEqual(M.find(four, { query: '', view: 'all', chips: ['other'], sort: { by: 'name' } }).map((s) => s.id), ['b', 'c', 'd']);
+});
+test('every signature is explained', () => {
+  const texts = [null, ...['unsigned', 'broken', 'unproven', 'missing', 'hidden', 'unknown'].map((state) => ({ state }))].map(M.signText);
+  assert.equal(new Set(texts).size, 7); assert.ok(texts.every((t) => t.length > 5));
+  assert.equal(M.signText({ state: 'valid', signer: 'Acme' }), 'Acme');
+});
 test('dependents include indirect ones, whatever the case', () => assert.deepEqual(M.dependents(all, 'RpcSs').sort(), ['Fax', 'Spooler']));
 test('a dependency circle ends', () => assert.deepEqual(M.dependents([S('a', 'a', { needs: ['b'] }), S('b', 'b', { needs: ['a'] })], 'a'), ['b']));
 test('a disabled service never claims to start by trigger', () => { assert.equal(M.startText({ start: 'Disabled', triggers: 2 }), 'Disabled'); assert.equal(M.startText({ start: 'Manual', triggers: 2 }), 'Manual (trigger)'); });
