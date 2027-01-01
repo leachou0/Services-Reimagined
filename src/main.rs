@@ -40,7 +40,7 @@ use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
 use windows::core::HSTRING;
 use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows, http::Response};
 
-const APP_NAME: &str = "Services";
+const APP_NAME: &str = "Services Reimagined";
 const APP_FOLDER: &str = "ServicesApp";
 const HOME: &str = "http://services.localhost/";
 

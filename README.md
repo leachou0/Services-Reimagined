@@ -1,4 +1,4 @@
-# Services
+# Services Reimagined
 
 A fast Windows services manager with search. Built with Rust and WebView2.
 
@@ -29,7 +29,7 @@ Needs 64-bit Windows 10 or 11 and the Microsoft WebView2 Runtime, which Windows 
 
 Looking needs no admin rights. At the first change, Windows asks for permission. The app then starts a second copy of itself, without a window, that has admin rights and makes the changes. It ends when the window closes, or after 10 minutes without a change. A restart that has begun is always finished first.
 
-Keep `ServicesApp.exe` in a folder that only admins can write to, such as `Program Files`. In a folder like Downloads, another program could replace it, and you would then give admin rights to the wrong program.
+Keep `ServicesReimagined.exe` in a folder that only admins can write to, such as `Program Files`. In a folder like Downloads, another program could replace it, and you would then give admin rights to the wrong program.
 
 ## Where things are kept
 
@@ -64,7 +64,7 @@ A user account gets the right to log on as a service if it does not have it yet,
 Needs Rust (MSVC) and, for the JavaScript tests, Node.
 
 ```powershell
-tools\build.ps1          # target\ServicesApp.exe
+tools\build.ps1          # target\ServicesReimagined.exe
 tools\build.ps1 -Test    # all tests
 tools\compare.ps1        # compares the list with Windows' own, with -Signatures also the signatures
 tools\measure.ps1        # times 10 starts

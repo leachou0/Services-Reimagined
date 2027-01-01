@@ -1,6 +1,6 @@
 #   tools\compare.ps1 -Signatures    also compares who signed each file. Takes longer.
 # Compares what the app reads with Windows' own list. Run it twice: a service may change state between the two reads.
-param([string]$Exe = "$(Split-Path $PSScriptRoot)\target\ServicesApp.exe", [switch]$Signatures)
+param([string]$Exe = "$(Split-Path $PSScriptRoot)\target\ServicesReimagined.exe", [switch]$Signatures)
 $file = "$env:TEMP\services-app-dump.json"
 Start-Process $Exe -ArgumentList '--dump' -RedirectStandardOutput $file -Wait
 $windows = @(Get-CimInstance Win32_Service)

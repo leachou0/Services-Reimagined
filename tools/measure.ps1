@@ -1,6 +1,6 @@
 # Starts the app several times and reports how long it takes until the service list is on screen.
 # Times count from the moment Windows creates the process. Close the app and stop builds first.
-param([string]$Exe = "$(Split-Path $PSScriptRoot)\target\ServicesApp.exe", [int]$Runs = 10, [int]$Limit = 498)
+param([string]$Exe = "$(Split-Path $PSScriptRoot)\target\ServicesReimagined.exe", [int]$Runs = 10, [int]$Limit = 498)
 $out = "$env:TEMP\services-app-time.json"
 function Wait-Gone {
     # The browser engine closes a little after the window. A leftover one would make the next start look faster.
