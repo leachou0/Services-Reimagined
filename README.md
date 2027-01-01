@@ -42,7 +42,9 @@
 
 ## Download
 
-There is no release yet. The first one is on its way.
+Download **[Services-Reimagined-Setup.exe](https://github.com/leachou0/Services-Reimagined/releases/latest/download/Services-Reimagined-Setup.exe)** and open it. It is for 64-bit Windows 10 and 11.
+
+The file is not signed yet, so Windows may show "Windows protected your PC". If you downloaded it from this page, choose **More info**, then **Run anyway**. The SHA-256 of each file is on its [release page](https://github.com/leachou0/Services-Reimagined/releases/latest).
 
 The setup puts the app into `Program Files` and the Start menu, for everyone who uses the PC. Windows asks for permission. To remove it, open **Settings > Apps > Installed apps** in Windows. It asks whether your settings, changes and snapshots should go too.
 
