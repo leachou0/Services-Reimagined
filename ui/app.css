@@ -125,6 +125,30 @@ kbd { min-width: 26px; padding: 0 8px; border: 1px solid var(--line); border-rad
 .row.busy .state::before { background: var(--accent); animation: busy 900ms ease-in-out infinite alternate; }
 @keyframes busy { to { opacity: .25; transform: scale(.7); } }
 
+/* Snapshots */
+#snapshots { width: 600px; max-width: calc(100vw - 32px); max-height: min(640px, calc(100vh - 48px)); padding: 18px 20px 20px; font-size: 13px; }
+#snapshots[open] { display: flex; flex-direction: column; }
+#snapshots header { flex: none; display: flex; align-items: center; gap: 4px; margin: -4px -8px 8px 0; }
+#snapshots h1 { flex: 1; min-width: 0; font-size: 17px; overflow-wrap: anywhere; }
+#snapshots header #snap-back { margin-left: -8px; }
+#snapshots p { color: var(--soft); text-wrap: pretty; overflow-wrap: anywhere; }
+#snapshots > div:not([hidden]) { display: flex; flex-direction: column; min-height: 0; }
+#snapshots > div > * { flex: none; }
+#snapshots ul { flex: 0 1 auto; min-height: 60px; overflow-y: auto; margin: 0; padding: 0; list-style: none; scrollbar-width: thin; scrollbar-color: rgb(var(--ink) / .22) transparent; }
+#snapshots ul:empty { display: none; }
+.snap-new { display: flex; gap: 8px; margin-top: 12px; }
+.snap-new .field { flex: 1; }
+#snap-why { min-height: 20px; }
+#snap-list li { display: flex; align-items: center; gap: 8px; padding: 10px 4px; border-top: 1px solid var(--hair); }
+#snap-list div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#snap-list b, #snap-rows b { display: block; font-weight: 600; }
+#snapshots small { color: var(--soft); font-size: 12px; }
+#snap-all { padding: 10px 4px; }
+#snapshots input[type=checkbox] { accent-color: var(--accent); }
+#snap-rows label { display: flex; align-items: center; gap: 12px; padding: 8px 4px; border-top: 1px solid var(--hair); cursor: pointer; }
+#snap-rows span { min-width: 0; overflow-wrap: anywhere; }
+#snap-rest:not(:empty) { max-height: 84px; overflow-y: auto; margin-top: 10px; scrollbar-width: thin; }
+
 /* The windows for account and recovery */
 .setup { width: 520px; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); padding: 16px 20px 18px; font-size: 13px; }
 .setup[open] { display: flex; flex-direction: column; }
@@ -177,8 +201,8 @@ select.field option { background: var(--bg); color: var(--text); }
 #change-list b { font-weight: 600; }
 #change-list p { color: var(--nav); }
 #change-list small { color: var(--soft); font-size: 12px; }
-.settings-row:has(#open-changes) { margin-bottom: 0; }
-.settings-row:has(#open-settings) { margin-top: 2px; }
+.settings-row:has(+ .settings-row) { margin-bottom: 0; }
+.settings-row + .settings-row { margin-top: 2px; }
 
 /* On low windows every field should be in view without scrolling. */
 @media (max-height: 640px) { .who small:not(#own-name) { display: none; } .who label { padding-block: 4px; } .setup .body { gap: 8px; } }

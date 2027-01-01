@@ -22,6 +22,7 @@
     <div class="track"><i id="running-bar"></i></div>
     <p class="split"><span id="running-text"></span><span id="stopped-text"></span></p>
   </section>
+  <div class="folder settings-row"><button id="open-snapshots" title="Save all startup types, compare and restore them"><svg data-icon="camera"></svg><b>Snapshots</b></button></div>
   <div class="folder settings-row"><button id="open-changes" title="Changes made in this app"><svg data-icon="changes"></svg><b>Changes</b></button></div>
   <div class="folder settings-row"><button id="open-settings" title="Settings (Ctrl+,)"><svg data-icon="settings"></svg><b>Settings</b></button></div>
 </aside>
@@ -105,6 +106,23 @@
   <header><h1 id="changes-title">Changes</h1><button id="close-changes" class="tool" aria-label="Close changes"><svg data-icon="x"></svg></button></header>
   <p id="no-changes">Nothing was changed in this app yet.</p>
   <ul id="change-list"></ul>
+</dialog>
+<dialog id="snapshots" aria-labelledby="snapshots-title">
+  <header><button id="snap-back" class="tool" aria-label="Back to all snapshots" hidden><svg data-icon="back"></svg></button><h1 id="snapshots-title">Snapshots</h1><button id="close-snapshots" class="tool" aria-label="Close snapshots"><svg data-icon="x"></svg></button></header>
+  <div id="snap-home">
+    <p>A snapshot holds the startup type of every service. Compare it later and take back what changed.</p>
+    <div class="snap-new"><input id="snap-name" class="field" type="text" maxlength="80" placeholder="Name, such as Before the update" aria-label="Name of the new snapshot" aria-describedby="snap-why" spellcheck="false" autocomplete="off"><button id="snap-save" class="chip main">Save now</button></div>
+    <p id="snap-why" class="why" role="alert"></p>
+    <p id="no-snapshots" hidden>There are no snapshots yet. The app also makes one by itself before your first change.</p>
+    <ul id="snap-list"></ul>
+  </div>
+  <div id="snap-compare" hidden>
+    <p id="snap-same"></p>
+    <label id="snap-all" class="tick"><input type="checkbox"><span>Select all</span></label>
+    <ul id="snap-rows"></ul>
+    <p id="snap-rest"></p>
+    <div class="choice"><button id="snap-restore" class="chip main">Restore</button></div>
+  </div>
 </dialog>
 <dialog id="account" class="setup" aria-labelledby="account-title">
   <header><h1 id="account-title"></h1><button id="account-close" class="tool" aria-label="Close"><svg data-icon="x"></svg></button></header>

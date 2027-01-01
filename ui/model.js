@@ -76,6 +76,21 @@ const Model = (() => {
     }
     return out;
   }
-  return { fold, prepare, split, find, hits, dependents, live, startText, signText, VIEWS, CHIPS };
+  /** What a snapshot says against now. Copies for each user have another name at each sign-in, so they are left out. */
+  function compare(saved, services) {
+    const was = new Map(Object.entries(saved).map(([id, v]) => [id.toLowerCase(), v])), out = { different: [], same: 0, gone: [], added: [], unread: [] };
+    const here = new Set(services.map((s) => s.id.toLowerCase()));
+    for (const s of services) {
+      const old = was.get(s.id.toLowerCase());
+      if (s.per_user) continue;
+      if (!old) out.added.push(s);
+      else if (!s.start) out.unread.push(s);
+      else if (old.start === s.start && Boolean(old.delayed) === Boolean(s.delayed)) out.same++;
+      else out.different.push({ s, was: old });
+    }
+    out.gone = Object.keys(saved).filter((id) => !here.has(id.toLowerCase()) && !/_[0-9a-f]{4,}$/i.test(id));
+    return out;
+  }
+  return { compare, fold, prepare, split, find, hits, dependents, live, startText, signText, VIEWS, CHIPS };
 })();
 if (typeof module !== 'undefined') module.exports = Model;

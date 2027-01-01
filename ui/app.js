@@ -17,7 +17,7 @@ const ICONS = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v1.5m0 15V21m9-9h-1.5m-15 0H3m15.4-6.4-1.1 1.1M6.7 17.3l-1.1 1.1m12.8 0-1.1-1.1M6.7 6.7 5.6 5.6"/>', keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01m3.65 0h.01m3.65 0h.01m3.65 0h.01M8 14h8"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8.2v.1"/>', apps: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
   cards: '<rect x="8" y="3" width="12" height="15" rx="2"/><path d="m5 7-1.3.4a2 2 0 0 0-1.3 2.5l3 9.3a2 2 0 0 0 2.5 1.3L14 18.6"/>',
-  down: '<path d="m6 9 6 6 6-6"/>', settings: '<circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/><path d="M10.5 7H20M4 7h1.5M4 17h9.5m5 0H20"/>',
+  down: '<path d="m6 9 6 6 6-6"/>', back: '<path d="M19 12H5m6-6-6 6 6 6"/>', camera: '<path d="M4 8.500h3.500L9 6h6l1.500 2.500H20v10H4z"/><circle cx="12" cy="13" r="3"/>', settings: '<circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/><path d="M10.5 7H20M4 7h1.5M4 17h9.5m5 0H20"/>',
 };
 const paint = (svg, name) => { svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); svg.innerHTML = ICONS[name]; return svg; };
 const icon = (name) => paint(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), name);
@@ -253,9 +253,9 @@ function drawDetails(top) {
     el('p', { className: 'story', textContent: s.about || (!detailed ? '' : s.about === '' ? 'No description.' : 'The description could not be read.') }),
     ...(s.problem ? [el('p', { className: 'story', textContent: `Windows could not describe this service: ${s.problem}` })] : []),
     ...section('General', facts([['Startup', startupEditor(s)], ['PID', s.pid], ['Made by', detailed ? s.maker ?? 'Not stated' : ''], ['Signed by', detailed && signer(s)], ['Command', s.path], ['File', s.file && !s.path.replaceAll('"', '').toLowerCase().startsWith(s.file.toLowerCase()) ? s.file : '']])),
+    ...section('Recent errors', errorList(s)),
     ...section('Log on', facts([['Account', s.account ? Setup.accountLabel(s.account) : 'Not stated'], ['Desktop', s.desktop && 'May show windows']]), changer('account', s, s.account)),
     ...section('If it fails', ...(detailed ? [facts(recoverySteps(s.recovery)), changer('recovery', s, s.recovery)] : [])),
-    ...section('Recent errors', errorList(s)),
     ...section('Stopping it also stops', ...(stops.length ? links(stops) : [none('Nothing that is running.')])),
     ...section('Needs', ...(s.needs.length ? links(s.needs) : [none('No other service.')])),
   );
@@ -271,7 +271,7 @@ function notify(text) {
   clearTimeout(notify.timer);
   notify.timer = setTimeout(() => note.hidePopover(), 3000 + text.length * 50);
 }
-function redraw() { count(); draw(); drawDetails(); drawActions(); }
+function redraw() { count(); draw(); drawDetails(); drawActions(); drawCompare(); }
 function onDetails(details) {
   detailed = true;
   for (const s of all) if (Object.hasOwn(details, s.id)) updateService(s, details[s.id]);
@@ -717,6 +717,92 @@ function onChanges(entries) {
     if (undo.setAttribute && !e.undone) undo.setAttribute('aria-label', `Undo for ${e.name}: ${text}`);
     return el('li', {}, el('div', {}, el('b', { textContent: e.name }), el('p', { textContent: `${text}${e.certain ? '' : `. May have been changed. ${now}`}` }), el('small', { textContent: new Date(e.time * 1000).toLocaleString() + (e.undoes ? ', undo' : '') })), undo);
   }));
+}
+
+// ---- Snapshots ----
+/** The snapshot that is open for comparing, and the services ticked in it, by name in small letters. `waiting` is the one asked for. */
+const snap = { open: null, waiting: '', saving: false, ticked: new Set() };
+const shotName = (s) => s.name ?? 'Before changes';
+function snapHome() {
+  snap.open = null; snap.waiting = ''; snap.ticked.clear();
+  $('snap-compare').hidden = $('snap-back').hidden = true;
+  $('snap-home').hidden = false;
+  $('snapshots-title').textContent = 'Snapshots';
+}
+$('open-snapshots').onclick = () => { snapHome(); $('snap-why').textContent = ''; tell('snapshots'); $('snapshots').showModal(); $('snap-name').focus({ focusVisible: false }); };
+$('close-snapshots').onclick = () => $('snapshots').close();
+$('snap-back').onclick = () => { snapHome(); $('snap-name').focus({ focusVisible: false }); };
+function saveSnapshot() {
+  const name = $('snap-name').value.trim();
+  $('snap-why').textContent = name ? '' : 'Type a name first.';
+  if (name) { snap.saving = true; tell('save_snapshot', { name }); }
+}
+$('snap-save').onclick = saveSnapshot;
+$('snap-name').onkeydown = (e) => { if (e.key === 'Enter' && !e.repeat) saveSnapshot(); };
+$('snap-name').oninput = () => { $('snap-why').textContent = ''; };
+function onSnapshots(list) {
+  // No list comes if saving did not work, so the name stays then.
+  if (snap.saving) { snap.saving = false; $('snap-name').value = ''; }
+  $('no-snapshots').hidden = list.length > 0;
+  $('snap-list').replaceChildren(...list.map((s) => {
+    const name = shotName(s), when = new Date(s.time * 1000).toLocaleString();
+    const compare = el('button', { className: 'chip', textContent: 'Compare', ariaLabel: `Compare ${name}, ${when}, with now`, onclick: () => { snap.waiting = s.key; tell('open_snapshot', { key: s.key }); } });
+    compare.dataset.compare = '';
+    const remove = s.name === null ? '' : el('button', { className: 'tool', title: 'Delete', ariaLabel: `Delete ${name}`, onclick: () => ask(GROUP, { title: `Delete ${name}?`, text: 'This snapshot cannot be brought back. Your services do not change.', list: [], yes: 'Delete', strong: true }, () => tell('delete_snapshot', { key: s.key })) }, icon('x'));
+    if (remove) remove.dataset.delete = '';
+    return el('li', {}, el('div', {}, el('b', { textContent: name }), el('small', { textContent: `${when}, ${Actions.many(s.count)}` })), compare, remove);
+  }));
+}
+function onSnapshot(s) {
+  if (snap.waiting !== s.key || !$('snapshots').open) return;
+  snap.waiting = ''; snap.open = s; snap.ticked.clear();
+  $('snap-home').hidden = true;
+  $('snap-compare').hidden = $('snap-back').hidden = false;
+  $('snapshots-title').textContent = shotName(s);
+  $('snap-rows').key = null;
+  drawCompare();
+  $('snap-back').focus({ focusVisible: false });
+}
+function drawCompare() {
+  if (!snap.open || !$('snapshots').open) return;
+  const { different, same: equal, gone, added, unread } = Model.compare(snap.open.services, all);
+  different.sort((a, b) => a.s.name.localeCompare(b.s.name));
+  const ids = new Set(different.map(({ s }) => s.id.toLowerCase()));
+  for (const id of snap.ticked) if (!ids.has(id)) snap.ticked.delete(id);
+  const key = JSON.stringify(different.map(({ s, was }) => [s.id, s.name, startOf(s), was]));
+  if ($('snap-rows').key !== key) {
+    $('snap-rows').key = key;
+    $('snap-rows').replaceChildren(...different.map(({ s, was }) => {
+      const id = s.id.toLowerCase();
+      return el('li', {}, el('label', {}, el('input', { type: 'checkbox', checked: snap.ticked.has(id), onchange: (e) => { if (e.target.checked) snap.ticked.add(id); else snap.ticked.delete(id); drawTicks(different); } }),
+        el('span', {}, el('b', { textContent: s.name }), ' ', el('small', { textContent: `${startLabel(startOf(s))} now, was ${startLabel(was)}` }))));
+    }));
+  }
+  $('snap-same').textContent = different.length ? `${Actions.many(different.length)} ${different.length === 1 ? 'has' : 'have'} another startup type now. ${equal} ${equal === 1 ? 'is' : 'are'} the same.` : 'Every startup type is the same as then.';
+  const named = (title, list) => (list.length ? `${title}: ${list.join(', ')}.` : '');
+  $('snap-rest').textContent = [named('Not on this PC any more', gone), named('New since then', added.map((s) => s.name)), named('Cannot be read now', unread.map((s) => s.name))].filter(Boolean).join(' ');
+  $('snap-all').hidden = different.length < 2;
+  $('snap-restore').hidden = !different.length;
+  $('snap-all').firstChild.onchange = (e) => {
+    snap.ticked = new Set(e.target.checked ? ids : []);
+    for (const box of $('snap-rows').querySelectorAll('input')) box.checked = e.target.checked;
+    drawTicks(different);
+  };
+  drawTicks(different);
+}
+function drawTicks(different) {
+  const n = snap.ticked.size, chosen = different.filter(({ s }) => snap.ticked.has(s.id.toLowerCase())), box = $('snap-all').firstChild;
+  box.checked = n > 0 && n === different.length; box.indeterminate = n > 0 && n < different.length;
+  $('snap-restore').textContent = n ? `Restore ${n}` : 'Restore';
+  $('snap-restore').ariaDisabled = n ? null : 'true';
+  $('snap-restore').onclick = () => (n ? restore(chosen) : notify('Choose what to restore first.'));
+}
+function restore(list) {
+  if (batch) { notify('The app is still working on the last group.'); return; }
+  const q = Actions.restoreQuestion(list, { users: usersOf, guard: GUARD, label: startLabel });
+  // `seen` is what the person saw here. The part with admin rights refuses if it is something else by then.
+  const parts = list.map(({ s, was: to }) => ({ s, count: 1, ready: (now) => same(startOf(now), to) || (isBusy(now) ? 'It is still busy with something else.' : ''), message: { do: 'startup', id: s.id, to, seen: startOf(s), sure: q.strong } }));
+  ask(GROUP, q, () => { $('snapshots').close(); startBatch(parts, 'Restoring', 'restored'); });
 }
 
 // ---- Menus ----

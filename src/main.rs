@@ -250,7 +250,7 @@ fn run(measure: Option<String>) -> Result<(), String> {
                     "resize" => resize(&window, message["edge"].as_str().unwrap_or("")),
                     "ready" => if let Some(jobs) = waiting.take() { looked = Instant::now(); page_ready(to.clone(), resting.clone(), jobs); },
                     "reload" => { let _ = reload.send(Job::Reload { fully: true }); }
-                    "start" | "stop" | "pause" | "resume" | "restart" | "startup" | "account" | "recovery" | "accounts" | "changes" => actions.ask(message),
+                    "start" | "stop" | "pause" | "resume" | "restart" | "startup" | "account" | "recovery" | "accounts" | "changes" | "snapshots" | "save_snapshot" | "open_snapshot" | "delete_snapshot" => actions.ask(message),
                     "errors" => { let _ = errors.send(message["id"].as_str().unwrap_or("").into()); }
                     "copy" => copy(&to, owner, &message),
                     "folder" => open_folder(to.clone(), message["id"].as_str().unwrap_or("")),

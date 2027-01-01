@@ -84,3 +84,15 @@ test('what is stopped already does not stop with it', () => {
   const p = A.plan('stop', [base, lone], { ...around, users: (s) => (s === base ? [idle] : []) });
   assert.deepEqual(p.steps.find((x) => x.s === base).also, []);
 });
+
+test('restoring says what changes and warns about what gets disabled', () => {
+  const to = (s, start) => ({ s: { ...s, start: 'Manual' }, was: { start, delayed: false } });
+  const label = (t) => t.start;
+  let q = A.restoreQuestion([to(lone, 'Automatic'), to(far, 'Disabled')], { ...around, label });
+  assert.deepEqual([q.title, q.list, q.yes, q.strong, q.text], ['Restore 2 startup types?', ['Lone: Manual to Automatic', 'Far: Manual to Disabled'], 'Restore 2', false, '']);
+  q = A.restoreQuestion([to(base, 'Disabled'), to(far, 'Disabled')], { ...around, label });
+  assert.match(q.text, /1 other service needs them and will not start any more: User\./);
+  q = A.restoreQuestion([to(R('Nerve'), 'Disabled')], { ...around, label });
+  assert.ok(q.strong); assert.match(q.text, /The network may stop working/); assert.equal(q.title, 'Restore 1 startup type?');
+  assert.equal(A.restoreQuestion([to(R('Nerve'), 'Automatic')], { ...around, label }).strong, false);
+});

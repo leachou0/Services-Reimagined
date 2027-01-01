@@ -59,6 +59,17 @@ const Actions = (() => {
       yes: others.length ? `${verb} all ${mine.length + others.length}` : `${verb} ${mine.length}`, strong: bad.length > 0,
     } };
   }
-  return { fits, question, plan, many };
+  /** What to ask before startup types go back to what a snapshot says: [{ s, was }]. */
+  function restoreQuestion(changes, { users, guard, label }) {
+    const off = changes.filter(({ was }) => was.start === 'Disabled').map(({ s }) => s);
+    const bad = [...new Set(off.map((s) => guard[s.id.toLowerCase()]).filter(Boolean))];
+    const hit = [...new Set(off.flatMap(users))].filter((u) => u.start !== 'Disabled' && !off.some((s) => s.id === u.id));
+    return {
+      title: `Restore ${many(changes.length, 'startup type')}?`,
+      text: [...bad, hit.length && `${many(hit.length, 'other service')} ${hit.length === 1 ? 'needs' : 'need'} them and will not start any more: ${hit.map((u) => u.name).join(', ')}.`].filter(Boolean).join(' '),
+      list: changes.map(({ s, was }) => `${s.name}: ${label(s)} to ${label(was)}`), yes: `Restore ${changes.length}`, strong: bad.length > 0,
+    };
+  }
+  return { fits, question, plan, restoreQuestion, many };
 })();
 if (typeof module !== 'undefined') module.exports = Actions;

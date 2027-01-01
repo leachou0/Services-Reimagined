@@ -26,3 +26,11 @@ test('a dependency circle ends', () => assert.deepEqual(M.dependents([S('a', 'a'
 test('a disabled service never claims to start by trigger', () => { assert.equal(M.startText({ start: 'Disabled', triggers: 2 }), 'Disabled'); assert.equal(M.startText({ start: 'Manual', triggers: 2 }), 'Manual (trigger)'); });
 test('Korean syllables stay whole', () => { assert.notEqual(M.fold('한'), M.fold('호')); assert.equal(M.fold('한글').length, 2); });
 test('overlapping words are marked once', () => assert.deepEqual(M.hits('print spooler', ['print', 'rint']), [[0, 5]]));
+
+test('a snapshot is compared with now', () => {
+  const now = [S('a', 'A', { start: 'Disabled' }), S('b', 'B'), S('c', 'C', { start: null }), S('New', 'New'), S('U_1a2b3', 'U', { per_user: true })];
+  const was = { A: { start: 'Automatic', delayed: true }, b: { start: 'Manual', delayed: false }, c: { start: 'Manual', delayed: false }, gone: { start: 'Manual', delayed: false }, U_99ffe: { start: 'Manual', delayed: false }, U_1a2b3: { start: 'Disabled', delayed: false } };
+  const r = M.compare(was, now);
+  assert.deepEqual(r.different.map((d) => [d.s.id, d.was]), [['a', { start: 'Automatic', delayed: true }]]);
+  assert.deepEqual([r.same, r.gone, r.added.map((s) => s.id), r.unread.map((s) => s.id)], [1, ['gone'], ['New'], ['c']]);
+});

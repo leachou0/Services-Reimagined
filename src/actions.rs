@@ -32,6 +32,7 @@ impl Actions {
             while let Ok(message) = asked.recv() {
                 if message["do"] == "changes" { show_changes(&folder, &*world); continue; }
                 if message["do"] == "accounts" { world.to_page("onAccounts", json!(accounts::suggestions())); continue; }
+                if snapshot_work(&folder, &*world, &message) { continue; }
                 match prepare(&folder, &*world, &message, &mut saved) {
                     Ok(command) => client.send(command),
                     Err(why) => answer(&*world, &message, json!({ "kind": "none", "text": why })),
@@ -41,6 +42,19 @@ impl Actions {
         Actions(to)
     }
     pub fn ask(&self, message: Value) { let _ = self.0.send(message); }
+}
+/// Whatever has to do with snapshots. None of it needs admin rights. False if the message is about something else.
+fn snapshot_work(folder: &std::path::Path, world: &impl World, message: &Value) -> bool {
+    let (key, show) = (message["key"].as_str().unwrap_or(""), || world.to_page("onSnapshots", history::snapshots(folder)));
+    let (done, trouble) = match message["do"].as_str().unwrap_or("") {
+        "snapshots" => (Ok(()), ""),
+        "save_snapshot" => (world.list().and_then(|all| history::keep_snapshot(folder, message["name"].as_str().unwrap_or(""), &all)), "The snapshot could not be saved."),
+        "delete_snapshot" => (history::delete_snapshot(folder, key), "The snapshot could not be deleted."),
+        "open_snapshot" => match history::read_snapshot(folder, key) { Ok(one) => { world.to_page("onSnapshot", one); return true; } Err(e) => (Err(e), "The snapshot could not be read.") },
+        _ => return false,
+    };
+    if let Err(why) = done { world.to_page("notify", json!(format!("{trouble} {why}"))); } else { show(); }
+    true
 }
 fn show_changes(folder: &std::path::Path, world: &impl World) {
     world.to_page("onChanges", history::load(folder).iter().map(Entry::to_json).collect());
@@ -312,6 +326,27 @@ mod tests {
         assert!(b.answer()["text"].as_str().unwrap().starts_with("Nothing was"));
         assert!(b.entries().is_empty());
         assert_eq!(b.helper.as_ref().unwrap().receive(Some(Duration::from_millis(100))), Ok(None));
+    }
+    #[test]
+    fn snapshots_are_saved_opened_and_deleted() {
+        let b = Bench::new("snapshots", false);
+        let next = || b.page.recv_timeout(SOON).unwrap();
+        b.actions.ask(json!({ "do": "snapshots" }));
+        assert_eq!(next(), ("onSnapshots", json!([])));
+        b.actions.ask(json!({ "do": "save_snapshot", "name": "Mine" }));
+        let (f, list) = next();
+        assert_eq!((f, &list[0]["name"]), ("onSnapshots", &json!("Mine")));
+        b.actions.ask(json!({ "do": "open_snapshot", "key": list[0]["key"] }));
+        let (f, one) = next();
+        assert_eq!((f, &one["key"], &one["services"]["a"]["start"]), ("onSnapshot", &list[0]["key"], &json!("Manual")));
+        b.actions.ask(json!({ "do": "delete_snapshot", "key": list[0]["key"] }));
+        assert_eq!(next(), ("onSnapshots", json!([])));
+        b.actions.ask(json!({ "do": "open_snapshot", "key": list[0]["key"] }));
+        assert_eq!(next().0, "notify", "it says why");
+        *b.world.start.lock().unwrap() = Err("no list".into());
+        b.actions.ask(json!({ "do": "save_snapshot", "name": "Mine" }));
+        let (f, why) = next();
+        assert!(f == "notify" && why.as_str().unwrap().contains("no list"));
     }
     #[test]
     fn users_of_this_pc_are_offered() {

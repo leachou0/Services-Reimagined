@@ -7,7 +7,7 @@ use crate::setting::{Setting, Startup};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
@@ -81,21 +81,56 @@ pub fn load(folder: &Path) -> Vec<Entry> {
     entries
 }
 
+/// Saves the startup types under a name the person chose. These are kept until the person deletes them.
+pub fn keep_snapshot(folder: &Path, name: &str, services: &[Service]) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 80 || name.chars().any(char::is_control) { return Err("The name must have 1 to 80 characters.".into()); }
+    save_snapshot(folder, services, Some(name), &format!("saved-{}.json", crate::pipe::random()?))
+}
+/// The names of the snapshot files. Whatever the page asks for must be one of these, so it can never reach another file.
+fn snapshot_files(folder: &Path) -> Vec<String> {
+    let all = std::fs::read_dir(folder.join(SNAPSHOTS)).into_iter().flatten().flatten();
+    all.filter_map(|f| f.file_name().into_string().ok()).filter(|n| n.is_ascii() && (is_automatic(n) || n.starts_with("saved-") && n.ends_with(".json"))).collect()
+}
+fn snapshot_file(folder: &Path, key: &str) -> Result<PathBuf, String> {
+    if snapshot_files(folder).iter().any(|n| n == key) { Ok(folder.join(SNAPSHOTS).join(key)) } else { Err("This snapshot no longer exists.".into()) }
+}
+/// One snapshot. Startup types that cannot be read are left out.
+pub fn read_snapshot(folder: &Path, key: &str) -> Result<Value, String> {
+    let file = snapshot_file(folder, key)?;
+    let saved: Value = serde_json::from_slice(&std::fs::read(&file).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let all = saved["services"].as_object().ok_or("This snapshot is damaged.")?;
+    let services: Map<String, Value> = all.iter().filter_map(|(id, s)| Some((id.clone(), Setting::parse("startup", s)?.to_json()))).collect();
+    // Older ones do not hold their time.
+    let changed = || Some(std::fs::metadata(&file).ok()?.modified().ok()?.duration_since(UNIX_EPOCH).ok()?.as_secs());
+    let time = saved["time"].as_u64().or_else(changed).unwrap_or(0);
+    Ok(json!({ "key": key, "name": saved["name"].as_str(), "time": time, "services": services }))
+}
+/// All of them, newest first. Damaged ones are left out.
+pub fn snapshots(folder: &Path) -> Value {
+    let mut all: Vec<Value> = snapshot_files(folder).iter().filter_map(|key| read_snapshot(folder, key).ok()).collect();
+    for s in &mut all { s["count"] = json!(s["services"].as_object().map_or(0, Map::len)); if let Some(s) = s.as_object_mut() { s.remove("services"); } }
+    all.sort_by_key(|s| std::cmp::Reverse(s["time"].as_u64()));
+    Value::Array(all)
+}
+pub fn delete_snapshot(folder: &Path, key: &str) -> Result<(), String> { std::fs::remove_file(snapshot_file(folder, key)?).map_err(|e| e.to_string()) }
+
 /// Saves the startup type of every service. Keeps the newest 20 of these files and leaves all others alone.
 pub fn snapshot(folder: &Path, services: &[Service]) -> Result<(), String> {
     let t = unsafe { GetLocalTime() };
-    save_snapshot(folder, services, &format!("auto-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}.json", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds))
+    save_snapshot(folder, services, None, &format!("auto-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}.json", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds))
 }
 fn is_automatic(name: &str) -> bool {
     name.len() == 29 && name.starts_with("auto-") && name.ends_with(".json") && name[5..24].char_indices().all(|(i, c)| if i == 8 || i == 15 { c == '-' } else { c.is_ascii_digit() })
 }
-fn save_snapshot(folder: &Path, services: &[Service], name: &str) -> Result<(), String> {
+fn save_snapshot(folder: &Path, services: &[Service], title: Option<&str>, name: &str) -> Result<(), String> {
+    let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let folder = folder.join(SNAPSHOTS);
-    let all: Map<String, Value> = services.iter().filter_map(|s| Some((s.id.clone(), Setting::Startup(Startup { start: s.start?, delayed: s.delayed }).to_json()))).collect();
+    let all: Map<String, Value> = services.iter().filter(|s| !s.per_user).filter_map(|s| Some((s.id.clone(), Setting::Startup(Startup { start: s.start?, delayed: s.delayed }).to_json()))).collect();
     let save = || {
         std::fs::create_dir_all(&folder)?;
         let mut file = std::fs::File::create(folder.join(name))?;
-        file.write_all(json!({ "services": all }).to_string().as_bytes())?;
+        file.write_all(json!({ "name": title, "time": time, "services": all }).to_string().as_bytes())?;
         file.sync_data()
     };
     save().map_err(|e| e.to_string())?;
@@ -109,7 +144,6 @@ fn save_snapshot(folder: &Path, services: &[Service], name: &str) -> Result<(), 
 mod tests {
     use super::*;
     use crate::reader::Start;
-    use std::path::PathBuf;
 
     const MANUAL: Startup = Startup { start: Start::Manual, delayed: false };
     const LATER: Startup = Startup { start: Start::Automatic, delayed: true };
@@ -188,19 +222,72 @@ mod tests {
         assert!(begin(Path::new(r"C:\no\such\folder"), &entry("a")).is_err());
         assert!(snapshot(Path::new("C:\\bad\0name"), &[]).is_err());
     }
+    fn two() -> [Service; 3] {
+        let s = |id: &str, per_user| Service { id: id.into(), start: Some(Start::Automatic), delayed: true, per_user, ..Default::default() };
+        [s("a", false), s("b", false), s("CDPUserSvc_1a2b3", true)]
+    }
+    #[test]
+    fn a_named_snapshot_comes_back_and_can_be_deleted() {
+        let f = Folder::new("named");
+        assert_eq!(snapshots(&f.0), json!([]), "no folder yet");
+        keep_snapshot(&f.0, "  Clean \"install\" İ  ", &two()).unwrap();
+        let list = snapshots(&f.0);
+        let one = &list[0];
+        assert_eq!((&one["name"], &one["count"], list.as_array().unwrap().len()), (&json!("Clean \"install\" İ"), &json!(2), 1), "{list}");
+        assert!(one["time"].as_u64().unwrap() > 1_700_000_000);
+        let key = one["key"].as_str().unwrap();
+        // Services that Windows makes for each user get another name at each sign-in.
+        assert_eq!(read_snapshot(&f.0, key).unwrap()["services"], json!({ "a": LATER_JSON(), "b": LATER_JSON() }));
+        delete_snapshot(&f.0, key).unwrap();
+        assert_eq!(snapshots(&f.0), json!([]));
+    }
+    #[allow(non_snake_case)]
+    fn LATER_JSON() -> Value { Setting::Startup(LATER).to_json() }
+    #[test]
+    fn automatic_ones_of_earlier_versions_are_listed_newest_first() {
+        let f = Folder::new("older");
+        std::fs::create_dir_all(f.0.join(SNAPSHOTS)).unwrap();
+        let put = |name: &str, text: &str| std::fs::write(f.0.join(SNAPSHOTS).join(name), text).unwrap();
+        put("auto-20260101-000000-000.json", r#"{"services":{"a":{"start":"Manual","delayed":false},"b":{"start":"Nonsense"}}}"#);
+        put("saved-1.json", r#"{"name":"Mine","time":9999999999,"services":{"a":{"start":"Manual","delayed":false}}}"#);
+        put("saved-2.json", "cut of"); put("notes.txt", "x"); put("auto-20260101-000000-001.json", r#"{"no":1}"#);
+        let list = snapshots(&f.0);
+        let keys: Vec<_> = list.as_array().unwrap().iter().map(|s| (s["key"].as_str().unwrap(), &s["name"])).collect();
+        assert_eq!(keys, [("saved-1.json", &json!("Mine")), ("auto-20260101-000000-000.json", &Value::Null)]);
+        assert_eq!(read_snapshot(&f.0, "auto-20260101-000000-000.json").unwrap()["services"], json!({ "a": Setting::Startup(MANUAL).to_json() }), "what cannot be read is left out");
+    }
+    #[test]
+    fn only_files_in_the_folder_can_be_read_or_deleted() {
+        let f = Folder::new("outside");
+        keep_snapshot(&f.0, "x", &two()).unwrap();
+        std::fs::write(f.0.join("secret.json"), r#"{"services":{}}"#).unwrap();
+        let notes = f.0.join(SNAPSHOTS).join("notes.txt");
+        std::fs::write(&notes, "x").unwrap();
+        for bad in ["../secret.json", r"..\secret.json", "", ".", "nope.json", "notes.txt", f.0.join("secret.json").to_str().unwrap()] {
+            assert!(read_snapshot(&f.0, bad).is_err() && delete_snapshot(&f.0, bad).is_err(), "{bad}");
+        }
+        assert!(f.0.join("secret.json").exists() && notes.exists());
+    }
+    #[test]
+    fn a_snapshot_needs_a_name() {
+        let f = Folder::new("names");
+        for bad in ["", "   ", "a\nb", &"x".repeat(81)] { assert!(keep_snapshot(&f.0, bad, &two()).is_err(), "{bad:?}"); }
+        keep_snapshot(&f.0, &"İ".repeat(80), &two()).unwrap();
+        assert_eq!(snapshots(&f.0).as_array().unwrap().len(), 1);
+    }
     #[test]
     fn snapshots_hold_every_startup_type_and_only_old_automatic_ones_go() {
         let f = Folder::new("snapshots");
         std::fs::create_dir_all(f.0.join(SNAPSHOTS)).unwrap();
         for other in ["mine.json", "auto-notes.json"] { std::fs::write(f.0.join(SNAPSHOTS).join(other), "x").unwrap(); }
         let services = [Service { id: "a".into(), start: Some(Start::Automatic), delayed: true, ..Default::default() }, Service { id: "b".into(), ..Default::default() }];
-        for i in 0..23 { save_snapshot(&f.0, &services, &format!("auto-20270101-0000{i:02}-000.json")).unwrap(); }
+        for i in 0..23 { save_snapshot(&f.0, &services, None, &format!("auto-20270101-0000{i:02}-000.json")).unwrap(); }
         let mut names: Vec<String> = std::fs::read_dir(f.0.join(SNAPSHOTS)).unwrap().map(|n| n.unwrap().file_name().into_string().unwrap()).collect();
         names.sort();
         assert_eq!((names.len(), names[0].as_str()), (22, "auto-20270101-000003-000.json"));
         assert!(names.contains(&"mine.json".into()) && names.contains(&"auto-notes.json".into()));
         let saved: Value = serde_json::from_slice(&std::fs::read(f.0.join(SNAPSHOTS).join(&names[0])).unwrap()).unwrap();
-        assert_eq!(saved, json!({ "services": { "a": { "start": "Automatic", "delayed": true } } }));
+        assert_eq!(saved["services"], json!({ "a": { "start": "Automatic", "delayed": true } }));
         snapshot(&f.0, &services).unwrap();
         assert!(std::fs::read_dir(f.0.join(SNAPSHOTS)).unwrap().flatten().any(|n| !n.file_name().to_string_lossy().starts_with("auto-20270101-0000") && is_automatic(&n.file_name().to_string_lossy())));
     }

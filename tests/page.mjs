@@ -235,6 +235,43 @@ await fresh(); await sent(); await batch('restart', 'Nerve', 'Base'); await answ
 check('if all went well, a note is enough', [await note(), await summary()], ['2 services restarted.', null]);
 await fresh(); await sent();
 
+// ---- Snapshots ----
+const snapText = () => js('[...$("snap-rows").querySelectorAll("label")].map((l) => l.innerText.replace(/\\s+/g, " ").trim())');
+const MINE = { key: 'saved-1.json', name: '<b>Clean</b>', time: 1767225600, count: 8 }, AUTO = { key: 'auto-1.json', name: null, time: 1767225500, count: 8 };
+const was = (start, delayed = false) => ({ start, delayed });
+await js('$("open-snapshots").click()'); check('opening asks for the list', await sent(), [{ do: 'snapshots' }]);
+await call('onSnapshots', []); check('none yet is said', await js('$("no-snapshots").hidden'), false);
+await js('$("snap-name").focus()'); await press('Enter'); check('a name is needed', [await sent(), await js('$("snap-why").textContent')], [[], 'Type a name first.']);
+await js('$("snap-name").value = "  Clean  "'); await press('Enter'); check('saved under a name', await sent(), [{ do: 'save_snapshot', name: 'Clean' }]);
+await call('onSnapshots', [MINE, AUTO]);
+check('both kinds are listed, as text', await js('[[...$("snap-list").querySelectorAll("b")].map((b) => b.textContent), $("snap-list").querySelectorAll("b b").length, $("snap-list").querySelectorAll("[data-delete]").length, $("snap-name").value]'), [['<b>Clean</b>', 'Before changes'], 0, 1, '']);
+await shot('snapshots');
+await js('$("snap-list").querySelector("[data-compare]").click()'); check('compare asks for its content', await sent(), [{ do: 'open_snapshot', key: 'saved-1.json' }]);
+await call('onSnapshot', { key: 'saved-1.json', name: 'Clean', services: { Base: was('Automatic'), User: was('Manual'), Nerve: was('Disabled'), Off: was('Manual'), Old: was('Manual'), Far: was('Manual'), Idle: was('Manual') } });
+check('what is different is listed', await snapText(), ['Base Manual now, was Automatic', 'Nerve Manual now, was Disabled', 'Off Disabled now, was Manual']);
+check('others are only named', await js('$("snap-rest").innerText.replace(/\\s+/g, " ")'), 'Not on this PC any more: Old. New since then: </script><img src=x onerror=alert(1)>.');
+check('nothing is chosen for the person', await js('[$("snap-restore").ariaDisabled, $("snap-restore").textContent]'), ['true', 'Restore']);
+await js('$("snap-rows").querySelectorAll("input")[0].click(); $("snap-rows").querySelectorAll("input")[1].click()');
+await shot('compare');
+await cdp('Emulation.setDeviceMetricsOverride', { width: 900, height: 560, deviceScaleFactor: 1, mobile: false }); await shot('compare-small'); await js('$("snapshots").hidden = true'); await shot('small'); await js('$("snapshots").hidden = false'); await cdp('Emulation.clearDeviceMetricsOverride');
+await call('onChange', { changed: [{ id: 'Base', state: 'Stopped', pid: 0, can_stop: false, can_pause: false }], removed: [] });
+check('a live change keeps what was ticked', await js('[$("snap-restore").textContent, [...$("snap-rows").querySelectorAll("input")].map((i) => i.checked)]'), ['Restore 2', [true, true, false]]);
+await js('$("snap-restore").click()');
+check('one question with the warning', await js('[$("ask-title").textContent, $("ask-text").textContent, $("ask").classList.contains("strong")]'), ['Restore 2 startup types?', 'The network may stop working.', true]);
+await js('$("ask-yes").click()');
+check('restored one at a time, like any other change', [await sent(), await js('$("snapshots").open')], [[{ do: 'startup', id: 'Base', to: was('Automatic'), seen: was('Manual'), sure: true }], false]);
+await answer('Base', 'startup', { kind: 'changed', now: was('Disabled') }, { to: was('Automatic') });
+check('one that changed meanwhile is left alone', (await sent()).map((m) => m.id), ['Nerve']);
+await answer('Nerve', 'startup', { kind: 'done', old: was('Manual') }, { to: was('Disabled') });
+check('and the end says so', (await summary())?.slice(0, 2), ['1 of 2 services restored', ['Base: Another program changed it to Disabled.']]); await js('$("ask-yes").click()'); await sleep(50);
+await js('$("open-snapshots").click()'); await call('onSnapshots', [MINE]); await sent(); await js('$("snap-list").querySelector("[data-delete]").click()');
+check('deleting asks first', [(await asked())?.[0], await sent()], ['Delete <b>Clean</b>?', []]); await js('$("ask-yes").click()'); check('and then does', await sent(), [{ do: 'delete_snapshot', key: 'saved-1.json' }]);
+await js('$("snap-list").querySelector("[data-compare]").click()'); await sent(); await js('$("snap-back").click()'); await call('onSnapshot', { key: 'saved-1.json', services: {} });
+check('a late answer does not open it again', await js('[$("snap-compare").hidden, $("snap-home").hidden]'), [true, false]);
+await js('$("snap-list").querySelector("[data-compare]").click()'); await call('onSnapshot', { key: 'saved-1.json', services: { Base: was('Manual') } });
+check('no difference is said', await js('$("snap-same").textContent'), 'Every startup type is the same as then.');
+await js('$("close-snapshots").click()'); await fresh(); await sent();
+
 // ---- Start with parameters ----
 await pick('Idle'); await js('openActions()'); await js('[...$("menu").children].find((b) => b.textContent.startsWith("Start with")).click()');
 await js('$("words").value = "-a \\"b c\\""'); await js('$("words").focus()'); await press('Enter');
