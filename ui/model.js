@@ -5,7 +5,7 @@ const Model = (() => {
   const fold = (text) => Array.from(text ?? '', (c) => (c === 'ı' ? 'i' : c.normalize('NFD')[0].toLowerCase()[0] ?? c)).join('');
   const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
   const live = (s) => s.state !== 'Stopped';
-  const startText = (s) => (s.start ? s.start + (s.delayed ? ' (delayed)' : s.triggers ? ' (trigger)' : '') : 'Unavailable');
+  const startText = (s) => (s.start ? s.start + (s.delayed ? ' (delayed)' : s.triggers && s.start !== 'Disabled' ? ' (trigger)' : '') : 'Unavailable');
 
   const VIEWS = {
     all: () => true,

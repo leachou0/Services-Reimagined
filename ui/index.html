@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Services</title>
+<style nonce="%%NONCE%%">%%STYLE%%</style>
+<script nonce="%%NONCE%%">%%THEME%%</script>
+</head>
+<body>
+
+<aside>
+  <div class="brand"><svg data-icon="settings"></svg><strong>Services</strong></div>
+  <nav aria-label="Views">
+    <h2>Views</h2>
+    <div class="group" id="views"></div>
+    <h2>Startup type</h2>
+    <div class="group" id="starts"></div>
+  </nav>
+  <section class="tally" aria-label="Running now">
+    <h2>Running now</h2>
+    <p class="total" id="running"></p>
+    <div class="track"><i id="running-bar"></i></div>
+    <p class="split"><span id="running-text"></span><span id="stopped-text"></span></p>
+  </section>
+  <div class="folder settings-row"><button id="open-settings" title="Settings (Ctrl+,)"><svg data-icon="settings"></svg><b>Settings</b></button></div>
+</aside>
+
+<main>
+  <div class="toolbar">
+    <button id="export" class="chip" aria-haspopup="menu" aria-expanded="false"><svg data-icon="save"></svg>Export</button>
+    <button id="reload" class="tool" title="Read everything again (F5)" aria-label="Read everything again"><svg data-icon="restart"></svg></button>
+    <div class="handle"></div>
+    <div class="window">
+      <button data-window="minimize" aria-label="Minimize"><svg data-icon="minus"></svg></button>
+      <button data-window="maximize" aria-label="Maximize"><svg data-icon="square"></svg></button>
+      <button data-window="close" aria-label="Close" class="close"><svg data-icon="x"></svg></button>
+    </div>
+  </div>
+  <div class="heading">
+    <div class="where"><h1 id="title">All services</h1><p id="shown" role="status">Reading services…</p></div>
+  </div>
+  <div id="finder">
+    <div class="search"><svg data-icon="search"></svg><input id="search" type="text" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="rows" placeholder="Search  (Ctrl+F)" aria-label="Search services by name, description, path or PID" spellcheck="false" autocomplete="off"><button id="clear-search" aria-label="Clear the search" hidden><svg data-icon="x"></svg></button></div>
+    <div id="smart" role="group" aria-label="Quick filters"></div>
+  </div>
+  <div id="split">
+    <div id="table">
+      <div id="columns" role="group" aria-label="Sort by"></div>
+      <div id="rows" role="listbox" aria-label="Services" tabindex="0"></div>
+      <div class="nothing" id="nothing" hidden><b>No service matches</b><p>Try fewer letters or another word.</p><button class="chip" id="widen">Search all services</button></div>
+    </div>
+    <section id="details" aria-label="Details" tabindex="0"></section>
+  </div>
+</main>
+
+<div id="menu" class="menu" role="menu" popover aria-label="Service"></div>
+<div id="exports" class="menu" role="menu" popover aria-label="Export"></div>
+<div id="note" role="alert" popover="manual"></div>
+<dialog id="settings" aria-labelledby="settings-title">
+  <header><h1 id="settings-title">Settings</h1><button id="close-settings" class="tool" aria-label="Close settings"><svg data-icon="x"></svg></button></header>
+  <fieldset id="modes"><legend>Theme</legend></fieldset>
+  <fieldset id="accents"><legend>Accent color</legend></fieldset>
+  <p>Changes apply right away.</p>
+</dialog>
+<div id="edges"></div>
+<script type="application/json" id="list">%%LIST%%</script>
+<script nonce="%%NONCE%%">%%APP%%</script>
+</body>
+</html>
