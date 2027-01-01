@@ -3,6 +3,7 @@ mod accounts;
 mod actions;
 mod client;
 mod control;
+mod errors;
 mod export;
 mod guard;
 mod helper;
@@ -129,6 +130,16 @@ fn check_signatures(to: Proxy) -> Sender<(Vec<String>, bool)> {
     });
     send
 }
+/// Takes the service whose errors the page wants to show. Someone holding an arrow key asks for many; only the last one is read.
+fn read_errors(to: Proxy) -> Sender<String> {
+    let (send, asked) = channel::<String>();
+    std::thread::spawn(move || while let Ok(first) = asked.recv() {
+        let id = asked.try_iter().last().unwrap_or(first);
+        let Some(name) = now().0.iter().find(|s| s.id == id).map(|s| s.name.clone()) else { continue };
+        run_in_page(&to, "onErrors", &match errors::recent(&id, &name) { Ok(found) => json!({ "id": id, "errors": found }), Err(why) => json!({ "id": id, "problem": why }) });
+    });
+    send
+}
 /// What actions.rs needs from the app.
 struct Here { to: Mutex<Proxy>, jobs: Sender<Job> }
 impl actions::World for Here {
@@ -217,6 +228,7 @@ fn run(measure: Option<String>) -> Result<(), String> {
     let resting = Arc::new(AtomicBool::new(false));
     let (reload, jobs) = channel::<Job>();
     let actions = actions::Actions::new(folder.clone(), Arc::new(Here { to: Mutex::new(to.clone()), jobs: reload.clone() }), move || client::start_helper(owner));
+    let errors = read_errors(to.clone());
     let (mut waiting, mut looked) = (Some(jobs), Instant::now());
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
@@ -239,6 +251,7 @@ fn run(measure: Option<String>) -> Result<(), String> {
                     "ready" => if let Some(jobs) = waiting.take() { looked = Instant::now(); page_ready(to.clone(), resting.clone(), jobs); },
                     "reload" => { let _ = reload.send(Job::Reload { fully: true }); }
                     "start" | "stop" | "pause" | "resume" | "restart" | "startup" | "account" | "recovery" | "accounts" | "changes" => actions.ask(message),
+                    "errors" => { let _ = errors.send(message["id"].as_str().unwrap_or("").into()); }
                     "copy" => copy(&to, owner, &message),
                     "folder" => open_folder(to.clone(), message["id"].as_str().unwrap_or("")),
                     "open" => { let (to, name) = (to.clone(), message["what"].as_str().unwrap_or("").to_string()); std::thread::spawn(move || if let Err(e) = shell::open_link(&name) { notify(&to, &e); }); }

@@ -168,6 +168,7 @@ function choose(s, reveal) {
   if (reveal) s.row.scrollIntoView({ block: 'nearest' });
   drawDetails(true);
   drawActions();
+  readErrors();
 }
 function recoverySteps(recovery) {
   if (!recovery) return [['Steps', 'Could not be read']];
@@ -182,12 +183,28 @@ function signer(s) {
   if (s.signed?.state === 'broken') return el('span', { className: 'bad', textContent: text });
   return text === 'Microsoft Windows Hardware Compatibility Publisher' ? el('span', {}, text, none('Microsoft signs drivers of other companies with this name.')) : text;
 }
+/** Asks for the errors of the chosen service. Waits a moment, so passing by with an arrow key asks nothing, and a new error is in the log. */
+function readErrors() {
+  clearTimeout(readErrors.timer);
+  readErrors.timer = setTimeout(() => { const s = target(); if (s) tell('errors', { id: s.id }); }, 200);
+}
+function onErrors({ id, errors, problem }) {
+  const s = find(id);
+  if (!s) return;
+  s.errors = errors ?? `The event log of Windows could not be read. ${problem}`;
+  if (s === chosen) drawDetails();
+}
+function errorList({ errors }) {
+  if (!Array.isArray(errors)) return none(errors ?? 'Reading…');
+  if (!errors.length) return none('None in the event log of Windows.');
+  return el('ul', { className: 'errors' }, ...errors.map((e) => el('li', {}, el('small', { textContent: new Date(e.time).toLocaleString() }), e.text)));
+}
 function drawDetails(top) {
   const s = chosen, box = $('details');
   if (!s || gone) { box.replaceChildren(el('div', { className: 'blank' }, el('p', { textContent: gone ? 'This service was removed.' : 'Choose a service to see its details.' }))); return; }
   // Redrawing would drop the focus and any selected text. Leave the panel alone if nothing in it changed.
   const stops = Model.dependents(all, s.id).filter((id) => Model.live(find(id)));
-  const key = JSON.stringify([s.id, s.name, s.state, s.pid, s.start, s.delayed, s.path, s.account, s.desktop, s.needs, s.problem, s.about, s.file, s.maker, s.signed, s.triggers, s.recovery, stops, s.needs.map((n) => Boolean(find(n))), detailed, edits.get(s.id.toLowerCase()), work.has(s.id.toLowerCase())]);
+  const key = JSON.stringify([s.id, s.name, s.state, s.pid, s.start, s.delayed, s.path, s.account, s.desktop, s.needs, s.problem, s.about, s.file, s.maker, s.signed, s.triggers, s.recovery, s.errors, stops, s.needs.map((n) => Boolean(find(n))), detailed, edits.get(s.id.toLowerCase()), work.has(s.id.toLowerCase())]);
   if (!top && box.key === key) return;
   box.key = key;
   const section = (title, ...content) => [el('h2', { textContent: title }), ...content];
@@ -200,6 +217,7 @@ function drawDetails(top) {
     ...section('General', facts([['Startup', startupEditor(s)], ['PID', s.pid], ['Made by', detailed ? s.maker ?? 'Not stated' : ''], ['Signed by', detailed && signer(s)], ['Command', s.path], ['File', s.file && !s.path.replaceAll('"', '').toLowerCase().startsWith(s.file.toLowerCase()) ? s.file : '']])),
     ...section('Log on', facts([['Account', s.account ? Setup.accountLabel(s.account) : 'Not stated'], ['Desktop', s.desktop && 'May show windows']]), changer('account', s, s.account)),
     ...section('If it fails', ...(detailed ? [facts(recoverySteps(s.recovery)), changer('recovery', s, s.recovery)] : [])),
+    ...section('Recent errors', errorList(s)),
     ...section('Stopping it also stops', ...(stops.length ? links(stops) : [none('Nothing that is running.')])),
     ...section('Needs', ...(s.needs.length ? links(s.needs) : [none('No other service.')])),
   );
@@ -228,7 +246,7 @@ function onSignatures(answers) {
   redraw();
 }
 function onChange({ changed, removed }) {
-  for (const c of changed) { const s = find(c.id); if (s) { Object.assign(s, c); fillRow(s); } }
+  for (const c of changed) { const s = find(c.id); if (s) { Object.assign(s, c); fillRow(s); if (s === chosen) readErrors(); } }
   for (const id of removed) { const s = find(id); if (s) removeService(s); }
   redraw();
 }
@@ -241,7 +259,7 @@ function onReload({ services, details, fully }) {
   const ids = new Set(services.map((s) => s.id.toLowerCase()));
   for (const s of [...all]) if (!ids.has(s.id.toLowerCase())) removeService(s);
   onAdded({ services, details });
-  if (fully) notify('List is up to date');
+  if (fully) { notify('List is up to date'); readErrors(); }
 }
 
 // ---- Actions ----
@@ -543,6 +561,7 @@ function onAnswer(message) {
   if (a.kind === 'done' && what === 'startup') { Object.assign(s, to); edits.delete(id.toLowerCase()); }
   if (setting && now) Object.assign(s, what === 'account' ? now : { recovery: now });
   fillRow(s); redraw();
+  if (s === chosen) readErrors();
   if (setting) { onSetup(s, message, sent, login); return; }
   const again = (q, more) => ask(s, q, () => send(s, { ...sent, ...more }), true);
   switch (a.kind) {

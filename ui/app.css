@@ -40,6 +40,8 @@ mark { border-radius: 3px; background: color-mix(in srgb, var(--accent) 34%, tra
 #details dl { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 6px 10px; font-size: 13px; }
 #details dt { color: var(--soft); }
 #details dd { margin: 0; overflow-wrap: anywhere; }
+#details .errors { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 13px; overflow-wrap: anywhere; }
+#details .errors small { display: block; color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
 #details .bad { color: var(--red); }
 #details .none { color: var(--soft); font-size: 13px; }
 #details .link { display: block; max-width: 100%; margin-bottom: 4px; text-align: left; }

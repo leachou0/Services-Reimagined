@@ -78,12 +78,27 @@ await js('choose(find("User"))'); check('a driver signed for another company say
 await js('choose(find("Off"))'); check('a changed file says so', await signature(), 'The file was changed after it was signed');
 await js(`onReload({ services: ${JSON.stringify(LIST)}, details: {}, fully: false })`);
 check('a reload keeps it', await signature(), 'The file was changed after it was signed');
+await fresh();
+const errorsPart = () => js('(() => { const out = []; for (let n = [...$("details").querySelectorAll("h2")].find((h) => h.textContent === "Recent errors")?.nextSibling; n && n.tagName !== "H2"; n = n.nextSibling) out.push(n.innerText); return out.join("|"); })()');
+const askedFor = () => js('sent.filter((m) => m.do === "errors").map((m) => m.id)');
+await js('choose(find("Base")); choose(find("User")); choose(find("Far"))');
+check('errors are being read', await errorsPart(), 'Reading…'); await sleep(350);
+check('only for the service that stays chosen', await askedFor(), ['Far']);
+await call('onErrors', { id: 'Base', errors: [{ time: 1, code: 7000, warning: false, text: 'Of another service.' }] });
+check('a late answer for another service is not shown', await errorsPart(), 'Reading…');
+await call('onErrors', { id: 'Far', errors: [] }); check('none is said', await errorsPart(), 'None in the event log of Windows.');
+await call('onErrors', { id: 'Far', problem: 'Access is denied.' }); check('unread is not called none', await errorsPart(), 'The event log of Windows could not be read. Access is denied.');
+await call('onErrors', { id: 'Far', errors: [{ time: Date.UTC(2027, 0, 1), code: 7023, warning: false, text: 'It ended <img src=x>.' }, { time: 5, code: 7000, warning: false, text: 'It did not start.' }] });
+check('errors are listed as text', await js('[$("details").querySelectorAll(".errors li").length, $("details").querySelectorAll("img").length, $("details").querySelector(".errors li").textContent.includes("It ended <img src=x>.")]'), [2, 0, true]);
+await js('sent.length = 0'); await call('onChange', { changed: [{ id: 'Far', state: 'Stopped', pid: 0, can_stop: false, can_pause: false }], removed: [] }); await sleep(350);
+check('they are read again when the service changes', await askedFor(), ['Far']);
+await shot('errors');
 await visit('/broken');
 check('a failed read says why', await js('$("shown").textContent'), 'Windows did not return the services. Access is denied.');
 
 // ---- Actions ----
 /** What was sent to the app since the last look, without the small talk. */
-const sent = async () => js('(() => { const out = sent.filter((m) => !["mark", "ready", "frame", "measure"].includes(m.do)); sent.length = 0; return out; })()');
+const sent = async () => js('(() => { const out = sent.filter((m) => !["mark", "ready", "frame", "measure", "errors"].includes(m.do)); sent.length = 0; return out; })()');
 const press = async (key, modifiers = 0) => { const code = { Enter: 13, Escape: 27, Tab: 9, ArrowDown: 40 }[key]; for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, modifiers, ...(key === 'Enter' && type === 'keyDown' ? { text: '\r' } : {}) }); await sleep(30); };
 const pick = (id) => js(`choose(find("${id}"))`);
 const asked = () => js('$("ask").open ? [$("ask-title").textContent, $("ask-list").innerText.split("\\n").filter(Boolean), $("ask-yes").textContent] : null');
