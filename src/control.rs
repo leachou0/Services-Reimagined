@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 use windows::Win32::System::Services::*;
 use windows::core::{BOOL, Error, HSTRING, PCWSTR};
 
-pub const ACCESS_DENIED: u32 = 5;
 pub const INVALID: u32 = 87;
 pub const ALREADY_RUNNING: u32 = 1056;
 pub const DISABLED: u32 = 1058;

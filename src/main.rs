@@ -1,8 +1,11 @@
 #![windows_subsystem = "windows"]
+mod actions;
+mod client;
 mod control;
 mod export;
 mod guard;
 mod helper;
+mod history;
 mod jobs;
 mod measure;
 mod page;
@@ -17,7 +20,7 @@ use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, atomic::{AtomicBool, Ordering}, mpsc::{Receiver, RecvTimeoutError, channel}};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, atomic::{AtomicBool, Ordering}, mpsc::{Receiver, RecvTimeoutError, Sender, channel}};
 use std::time::{Duration, Instant};
 use tao::{
     dpi::{LogicalPosition, LogicalSize},
@@ -107,6 +110,13 @@ fn page_ready(to: Proxy, resting: Arc<AtomicBool>, jobs: Receiver<Job>) {
         }
     });
 }
+/// What actions.rs needs from the app.
+struct Here { to: Mutex<Proxy>, jobs: Sender<Job> }
+impl actions::World for Here {
+    fn to_page(&self, function: &'static str, value: Value) { run_in_page(&self.to.lock().unwrap_or_else(|e| e.into_inner()), function, &value); }
+    fn refresh(&self, job: Job) { let _ = self.jobs.send(job); }
+    fn name_of(&self, id: &str) -> Option<String> { now().0.iter().find(|s| s.id == id).map(|s| s.name.clone()) }
+}
 fn copy(to: &Proxy, owner: isize, message: &Value) {
     let (id, what) = (message["id"].as_str().unwrap_or(""), message["what"].as_str().unwrap_or(""));
     let text = now().0.iter().find(|s| s.id == id).and_then(|s| match what { "name" => Some(s.name.clone()), "id" => Some(s.id.clone()), "path" => Some(s.path.clone()), _ => None });
@@ -187,6 +197,7 @@ fn run(measure: Option<String>) -> Result<(), String> {
     let owner = window.hwnd() as isize;
     let resting = Arc::new(AtomicBool::new(false));
     let (reload, jobs) = channel::<Job>();
+    let actions = actions::Actions::new(folder.clone(), Arc::new(Here { to: Mutex::new(to.clone()), jobs: reload.clone() }), move || client::start_helper(owner));
     let (mut waiting, mut looked) = (Some(jobs), Instant::now());
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
@@ -208,6 +219,7 @@ fn run(measure: Option<String>) -> Result<(), String> {
                     "resize" => resize(&window, message["edge"].as_str().unwrap_or("")),
                     "ready" => if let Some(jobs) = waiting.take() { looked = Instant::now(); page_ready(to.clone(), resting.clone(), jobs); },
                     "reload" => { let _ = reload.send(Job::Reload { fully: true }); }
+                    "start" | "stop" | "pause" | "resume" | "restart" | "startup" | "changes" => actions.ask(message),
                     "copy" => copy(&to, owner, &message),
                     "folder" => open_folder(to.clone(), message["id"].as_str().unwrap_or("")),
                     "export" => export(to.clone(), owner, &message),

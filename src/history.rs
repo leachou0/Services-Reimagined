@@ -1,0 +1,186 @@
+//! The list of changes, and snapshots of every startup type. Both belong to the window; the helper writes no files.
+//!
+//! A change gets one line before it is sent and one when it has ended. If the app dies in between, the first line is
+//! still there, so no change is ever missing from the list.
+use crate::control::Startup;
+use crate::jobs::{parse_startup, startup_json};
+use crate::reader::Service;
+use serde_json::{Map, Value, json};
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+use windows::Win32::System::SystemInformation::GetLocalTime;
+
+const FILE: &str = "changes.jsonl";
+const SNAPSHOTS: &str = "snapshots";
+const KEEP: usize = 20;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry {
+    /// Random, so two open windows never use the same one.
+    pub key: String,
+    /// Seconds since 1970.
+    pub time: u64,
+    pub id: String,
+    pub name: String,
+    pub old: Startup,
+    pub new: Startup,
+    /// The entry this one takes back.
+    pub undoes: Option<String>,
+    /// False if the app never learned how it ended.
+    pub certain: bool,
+    pub undone: bool,
+}
+impl Entry {
+    pub fn new(id: &str, name: &str, old: Startup, new: Startup, undoes: Option<String>) -> Result<Entry, String> {
+        let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        Ok(Entry { key: crate::pipe::random()?, time, id: id.into(), name: name.into(), old, new, undoes, certain: false, undone: false })
+    }
+    fn read(v: &Value) -> Option<Entry> {
+        let text = |k: &str| v[k].as_str().map(str::to_string);
+        Some(Entry { key: text("key")?, time: v["time"].as_u64()?, id: text("id")?, name: text("name")?, old: parse_startup(&v["old"])?, new: parse_startup(&v["new"])?, undoes: text("undoes"), certain: false, undone: false })
+    }
+    pub fn to_json(&self) -> Value {
+        json!({ "key": self.key, "time": self.time, "id": self.id, "name": self.name, "old": startup_json(self.old), "new": startup_json(self.new),
+            "undoes": self.undoes, "certain": self.certain, "undone": self.undone })
+    }
+}
+fn add(folder: &Path, line: &Value) -> Result<(), String> {
+    let write = || {
+        let mut file = std::fs::OpenOptions::new().create(true).append(true).open(folder.join(FILE))?;
+        // Starts with a line break, in case the line before was cut off. One write, so two windows do not mix their lines.
+        file.write_all(format!("\n{line}\n").as_bytes())?;
+        file.sync_data()
+    };
+    write().map_err(|e| e.to_string())
+}
+/// Notes a change that is about to be made.
+pub fn begin(folder: &Path, entry: &Entry) -> Result<(), String> {
+    let mut line = entry.to_json();
+    if let Some(line) = line.as_object_mut() { line.remove("certain"); line.remove("undone"); }
+    add(folder, &line)
+}
+/// Notes how it ended.
+pub fn finish(folder: &Path, key: &str, made: bool) -> Result<(), String> { add(folder, &json!({ "key": key, "made": made })) }
+
+/// Newest first. Changes that were not made are left out. Lines that cannot be read are skipped.
+pub fn load(folder: &Path) -> Vec<Entry> {
+    let text = std::fs::read(folder.join(FILE)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let (mut entries, mut ends) = (Vec::new(), HashMap::new());
+    for line in text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+        if let (Some(key), Some(made)) = (line["key"].as_str(), line["made"].as_bool()) { ends.insert(key.to_string(), made); }
+        else if let Some(entry) = Entry::read(&line) { entries.push(entry); }
+    }
+    entries.retain(|e| ends.get(&e.key) != Some(&false));
+    for e in &mut entries { e.certain = ends.contains_key(&e.key); }
+    let undone: HashSet<String> = entries.iter().filter(|e| e.certain).filter_map(|e| e.undoes.clone()).collect();
+    for e in &mut entries { e.undone = undone.contains(&e.key); }
+    entries.reverse();
+    entries
+}
+
+/// Saves the startup type of every service. Keeps the newest 20 of these files and leaves all others alone.
+pub fn snapshot(folder: &Path, services: &[Service]) -> Result<(), String> {
+    let t = unsafe { GetLocalTime() };
+    save_snapshot(folder, services, &format!("auto-{:04}{:02}{:02}-{:02}{:02}{:02}-{:03}.json", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, t.wMilliseconds))
+}
+fn is_automatic(name: &str) -> bool {
+    name.len() == 29 && name.starts_with("auto-") && name.ends_with(".json") && name[5..24].char_indices().all(|(i, c)| if i == 8 || i == 15 { c == '-' } else { c.is_ascii_digit() })
+}
+fn save_snapshot(folder: &Path, services: &[Service], name: &str) -> Result<(), String> {
+    let folder = folder.join(SNAPSHOTS);
+    let all: Map<String, Value> = services.iter().filter_map(|s| Some((s.id.clone(), startup_json(Startup { start: s.start?, delayed: s.delayed })))).collect();
+    let save = || {
+        std::fs::create_dir_all(&folder)?;
+        let mut file = std::fs::File::create(folder.join(name))?;
+        file.write_all(json!({ "services": all }).to_string().as_bytes())?;
+        file.sync_data()
+    };
+    save().map_err(|e| e.to_string())?;
+    let mut old: Vec<String> = std::fs::read_dir(&folder).into_iter().flatten().flatten().filter_map(|f| f.file_name().into_string().ok()).filter(|n| n.is_ascii() && is_automatic(n)).collect();
+    old.sort();
+    for name in old.iter().rev().skip(KEEP) { let _ = std::fs::remove_file(folder.join(name)); }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::reader::Start;
+    use std::path::PathBuf;
+
+    const MANUAL: Startup = Startup { start: Start::Manual, delayed: false };
+    const LATER: Startup = Startup { start: Start::Automatic, delayed: true };
+    struct Folder(PathBuf);
+    impl Folder {
+        fn new(name: &str) -> Folder { let f = std::env::temp_dir().join(format!("services-app-history-{name}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&f); std::fs::create_dir_all(&f).unwrap(); Folder(f) }
+    }
+    impl Drop for Folder { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
+    fn entry(id: &str) -> Entry { Entry::new(id, "A \"name\"\nİ", MANUAL, LATER, None).unwrap() }
+    fn ids(f: &Folder) -> Vec<String> { load(&f.0).into_iter().map(|e| e.id).collect() }
+
+    #[test]
+    fn entries_come_back_newest_first() {
+        let f = Folder::new("order");
+        assert!(load(&f.0).is_empty(), "no file yet");
+        let (a, b) = (entry("a"), entry("b"));
+        for e in [&a, &b] { begin(&f.0, e).unwrap(); finish(&f.0, &e.key, true).unwrap(); }
+        assert_eq!(load(&f.0), [Entry { certain: true, ..b }, Entry { certain: true, ..a }]);
+    }
+    #[test]
+    fn changes_that_were_not_made_are_left_out_and_unfinished_ones_are_kept() {
+        let f = Folder::new("ends");
+        let (a, b) = (entry("a"), entry("b"));
+        begin(&f.0, &a).unwrap(); begin(&f.0, &b).unwrap();
+        finish(&f.0, &a.key, false).unwrap();
+        let all = load(&f.0);
+        assert_eq!((all.len(), all[0].id.as_str(), all[0].certain), (1, "b", false));
+    }
+    #[test]
+    fn broken_lines_do_not_hide_later_ones() {
+        let f = Folder::new("broken");
+        begin(&f.0, &entry("a")).unwrap();
+        std::fs::OpenOptions::new().append(true).open(f.0.join(FILE)).unwrap().write_all(b"{\"key\":\"cut of\xff").unwrap();
+        begin(&f.0, &entry("b")).unwrap();
+        assert_eq!(ids(&f), ["b", "a"]);
+    }
+    #[test]
+    fn two_writers_lose_nothing() {
+        let f = Folder::new("two");
+        std::thread::scope(|s| for _ in 0..2 { s.spawn(|| for _ in 0..50 { begin(&f.0, &entry("x")).unwrap(); }); });
+        assert_eq!(load(&f.0).len(), 100);
+    }
+    #[test]
+    fn an_undo_marks_the_first_entry() {
+        let f = Folder::new("undo");
+        let a = entry("a");
+        let back = Entry::new("a", "A", a.new, a.old, Some(a.key.clone())).unwrap();
+        for e in [&a, &back] { begin(&f.0, e).unwrap(); }
+        assert!(!load(&f.0)[1].undone, "not before it is certain");
+        finish(&f.0, &back.key, true).unwrap();
+        let all = load(&f.0);
+        assert!(all[1].undone && !all[0].undone);
+    }
+    #[test]
+    fn a_folder_that_cannot_be_written_is_an_error() {
+        assert!(begin(Path::new(r"C:\no\such\folder"), &entry("a")).is_err());
+        assert!(snapshot(Path::new("C:\\bad\0name"), &[]).is_err());
+    }
+    #[test]
+    fn snapshots_hold_every_startup_type_and_only_old_automatic_ones_go() {
+        let f = Folder::new("snapshots");
+        std::fs::create_dir_all(f.0.join(SNAPSHOTS)).unwrap();
+        for other in ["mine.json", "auto-notes.json"] { std::fs::write(f.0.join(SNAPSHOTS).join(other), "x").unwrap(); }
+        let services = [Service { id: "a".into(), start: Some(Start::Automatic), delayed: true, ..Default::default() }, Service { id: "b".into(), ..Default::default() }];
+        for i in 0..23 { save_snapshot(&f.0, &services, &format!("auto-20270101-0000{i:02}-000.json")).unwrap(); }
+        let mut names: Vec<String> = std::fs::read_dir(f.0.join(SNAPSHOTS)).unwrap().map(|n| n.unwrap().file_name().into_string().unwrap()).collect();
+        names.sort();
+        assert_eq!((names.len(), names[0].as_str()), (22, "auto-20270101-000003-000.json"));
+        assert!(names.contains(&"mine.json".into()) && names.contains(&"auto-notes.json".into()));
+        let saved: Value = serde_json::from_slice(&std::fs::read(f.0.join(SNAPSHOTS).join(&names[0])).unwrap()).unwrap();
+        assert_eq!(saved, json!({ "services": { "a": { "start": "Automatic", "delayed": true } } }));
+        snapshot(&f.0, &services).unwrap();
+        assert!(std::fs::read_dir(f.0.join(SNAPSHOTS)).unwrap().flatten().any(|n| !n.file_name().to_string_lossy().starts_with("auto-20270101-0000") && is_automatic(&n.file_name().to_string_lossy())));
+    }
+}

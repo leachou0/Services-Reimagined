@@ -147,6 +147,13 @@ impl Link {
     }
 }
 
+/// 32 hexadecimal digits nobody can guess.
+pub fn random() -> Result<String, String> {
+    let mut bytes = [0u8; 16];
+    unsafe { BCryptGenRandom(None, &mut bytes, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.ok().map_err(|e| e.message())?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
+
 // ---- The window's end ----
 pub struct Server { pipe: Owned, /** 32 hexadecimal digits. */ pub name: String }
 fn full_name(name: &str) -> HSTRING { HSTRING::from(format!(r"\\.\pipe\services-app-{name}")) }
@@ -167,10 +174,8 @@ fn own_sid() -> windows::core::Result<String> {
 }
 impl Server {
     pub fn new() -> Result<Server, String> {
+        let name = random()?;
         let make = || -> windows::core::Result<Server> {
-            let mut random = [0u8; 16];
-            unsafe { BCryptGenRandom(None, &mut random, BCRYPT_USE_SYSTEM_PREFERRED_RNG) }.ok()?;
-            let name: String = random.iter().map(|b| format!("{b:02x}")).collect();
             // Only this user and admins. Admins are needed when UAC is answered with another account.
             let access = HSTRING::from(format!("D:P(A;;GA;;;{})(A;;GA;;;BA)", own_sid()?));
             let mut descriptor = PSECURITY_DESCRIPTOR::default();
@@ -183,7 +188,7 @@ impl Server {
             let failed = windows::core::Error::from_thread();
             unsafe { LocalFree(Some(HLOCAL(descriptor.0))); }
             if pipe == INVALID_HANDLE_VALUE { return Err(failed); }
-            Ok(Server { pipe: Owned(pipe), name })
+            Ok(Server { pipe: Owned(pipe), name: name.clone() })
         };
         make().map_err(|e| e.message())
     }
@@ -305,15 +310,15 @@ pub mod tests {
     #[test]
     fn the_helper_refuses_another_window() {
         let other = Other::new();
-        let server = Server::new().unwrap();
-        assert!(connect(&server.name, other.0.id()).is_err());
+        let refuses = |id| { let server = Server::new().unwrap(); connect(&server.name, id).err() == Some("The other side is not this app.".into()) };
+        assert!(refuses(other.0.id()));
         assert!(!Process::open(other.0.id()).unwrap().runs_our_file());
         assert!(this().runs_our_file());
         // The same program, but not the one that made the pipe.
         let twin = std::process::Command::new(std::env::current_exe().unwrap()).args(["--ignored", "--exact", "pipe::tests::lingers"]).stdout(std::process::Stdio::null()).spawn().unwrap();
         let twin = Other(twin);
         assert!(Process::open(twin.0.id()).unwrap().runs_our_file());
-        assert!(connect(&server.name, twin.0.id()).is_err());
+        assert!(refuses(twin.0.id()));
     }
     #[test]
     #[ignore = "only a stand-in for a second window"]
