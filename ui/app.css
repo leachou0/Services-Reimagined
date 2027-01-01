@@ -60,7 +60,43 @@ fieldset label:has(:checked) { background: var(--picked); border-color: var(--pi
 fieldset label:has(:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
 fieldset i { width: 14px; height: 14px; border-radius: 50%; }
 
+.gap { width: 1px; height: 20px; margin: 0 6px; background: var(--line); }
+[aria-disabled=true] { opacity: .45; cursor: default; }
+.chip.main { background: var(--accent); border-color: transparent; color: var(--on-accent); }
+.choice { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+#details .choice { justify-content: flex-start; margin-top: 8px; }
+#details dt:has(+ dd #startup) { padding-top: 5px; }
+#startup svg { width: 12px; height: 12px; }
+#details dd .none { margin-top: 4px; }
+.row.busy .state::before { background: var(--accent); animation: busy 900ms ease-in-out infinite alternate; }
+@keyframes busy { to { opacity: .25; transform: scale(.7); } }
+
+#ask, #params { width: 440px; max-width: calc(100vw - 32px); padding: 20px; }
+#ask h1, #params h1 { font-size: 17px; overflow-wrap: anywhere; }
+#ask-text { margin-top: 8px; color: var(--nav); text-wrap: pretty; }
+#ask.strong #ask-text { color: var(--text); font-weight: 500; }
+#ask.strong .main { background: var(--red); color: var(--on-red); }
+#ask-list { max-height: 220px; overflow-y: auto; margin-top: 10px; padding: 8px 12px 8px 28px; border: 1px solid var(--line); border-radius: 8px; background: var(--well); font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; scrollbar-width: thin; }
+#params label { display: block; margin: 8px 0; color: var(--nav); font-size: 13px; }
+#words { width: 100%; height: 34px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--chip); color: var(--text); font: inherit; font-size: 13px; }
+#changes { width: 560px; max-width: calc(100vw - 32px); max-height: min(620px, calc(100vh - 48px)); padding: 18px 20px 20px; }
+#changes[open] { display: flex; flex-direction: column; }
+#changes header { display: flex; align-items: center; justify-content: space-between; margin: -4px -8px 8px 0; }
+#no-changes { color: var(--soft); font-size: 13px; }
+#change-list { min-height: 0; overflow-y: auto; margin: 0; padding: 0; list-style: none; scrollbar-width: thin; }
+#change-list li { display: flex; align-items: center; gap: 12px; padding: 10px 4px; border-top: 1px solid var(--hair); font-size: 13px; }
+#change-list div { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#change-list b { font-weight: 600; }
+#change-list p { color: var(--nav); }
+#change-list small { color: var(--soft); font-size: 12px; }
+.settings-row:has(#open-changes) { margin-bottom: 0; }
+.settings-row:has(#open-settings) { margin-top: 2px; }
+
+@media (prefers-reduced-motion: reduce) { .row.busy .state::before { animation: none; } }
 @media (hover: hover) {
+  .chip.main:enabled:hover { background: var(--accent-hover); }
+  #ask.strong .main:hover { background: color-mix(in srgb, var(--red) 86%, var(--text)); }
+  [aria-disabled=true]:hover { background: none !important; }
   .row:not([aria-selected=true]):hover { background: rgb(var(--ink) / .04); }
   #columns button:hover { color: var(--text); background: rgb(var(--ink) / .06); }
 }

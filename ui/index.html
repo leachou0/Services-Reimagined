@@ -22,11 +22,17 @@
     <div class="track"><i id="running-bar"></i></div>
     <p class="split"><span id="running-text"></span><span id="stopped-text"></span></p>
   </section>
+  <div class="folder settings-row"><button id="open-changes" title="Changes made in this app"><svg data-icon="changes"></svg><b>Changes</b></button></div>
   <div class="folder settings-row"><button id="open-settings" title="Settings (Ctrl+,)"><svg data-icon="settings"></svg><b>Settings</b></button></div>
 </aside>
 
 <main>
   <div class="toolbar">
+    <button id="act-start" class="chip" data-act="start"><svg data-icon="running"></svg>Start</button>
+    <button id="act-stop" class="chip" data-act="stop"><svg data-icon="stopped"></svg>Stop</button>
+    <button id="act-restart" class="chip" data-act="restart"><svg data-icon="again"></svg>Restart</button>
+    <button id="act-more" class="tool" title="More actions" aria-label="More actions" aria-haspopup="menu" aria-expanded="false"><svg data-icon="more"></svg></button>
+    <i class="gap"></i>
     <button id="export" class="chip" aria-haspopup="menu" aria-expanded="false"><svg data-icon="save"></svg>Export</button>
     <button id="reload" class="tool" title="Read everything again (F5)" aria-label="Read everything again"><svg data-icon="restart"></svg></button>
     <div class="handle"></div>
@@ -62,7 +68,25 @@
   <fieldset id="accents"><legend>Accent color</legend></fieldset>
   <p>Changes apply right away.</p>
 </dialog>
+<dialog id="changes" aria-labelledby="changes-title">
+  <header><h1 id="changes-title">Changes</h1><button id="close-changes" class="tool" aria-label="Close changes"><svg data-icon="x"></svg></button></header>
+  <p id="no-changes">No startup type was changed in this app yet.</p>
+  <ul id="change-list"></ul>
+</dialog>
+<dialog id="params" aria-labelledby="params-title">
+  <h1 id="params-title"></h1>
+  <label for="words">Parameters for this start only. They are not saved.</label>
+  <input id="words" type="text" spellcheck="false" autocomplete="off">
+  <div class="choice"><button id="params-no" class="chip">Cancel</button><button id="params-yes" class="chip main">Start</button></div>
+</dialog>
+<dialog id="ask" role="alertdialog" aria-labelledby="ask-title" aria-describedby="ask-text">
+  <h1 id="ask-title"></h1>
+  <p id="ask-text"></p>
+  <ul id="ask-list"></ul>
+  <div class="choice"><button id="ask-no" class="chip">Cancel</button><button id="ask-yes" class="chip main"></button></div>
+</dialog>
 <div id="edges"></div>
+<script type="application/json" id="guard">%%GUARD%%</script>
 <script type="application/json" id="list">%%LIST%%</script>
 <script nonce="%%NONCE%%">%%APP%%</script>
 </body>

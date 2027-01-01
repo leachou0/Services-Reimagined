@@ -12,6 +12,7 @@ const ICONS = {
   manual: '<circle cx="12" cy="12" r="8.5"/><path d="M12 8v8m-4-4h8"/>', disabled: '<circle cx="12" cy="12" r="8.5"/><path d="m6 6 12 12"/>',
   restart: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.300L20 9.300M20 4.500v4.800h-4.800"/>', save: '<path d="M12 4v11m-5-5 5 5 5-5M4 20h16"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>', minus: '<path d="M5 12h14"/>', x: '<path d="m6 6 12 12M18 6 6 18"/>', square: '<rect x="5" y="5" width="14" height="14" rx="1.5"/>',
+  again: '<path d="M4.500 12a7.500 7.500 0 0 1 13-5.100L19.500 9M19.500 4.500V9H15M19.500 12a7.500 7.500 0 0 1-13 5.100L4.500 15M4.500 19.500V15H9"/>', more: '<path d="M5.500 12h.1M12 12h.1M18.500 12h.1" stroke-width="3"/>', changes: '<path d="M4 12a8 8 0 1 0 2.400-5.700L4 8.500M4 4v4.500h4.500M12 8v4.500l3 1.800"/>',
   down: '<path d="m6 9 6 6 6-6"/>', settings: '<circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/><path d="M10.5 7H20M4 7h1.5M4 17h9.5m5 0H20"/>',
 };
 const paint = (svg, name) => { svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); svg.innerHTML = ICONS[name]; return svg; };
@@ -21,6 +22,9 @@ for (const svg of document.querySelectorAll('svg[data-icon]')) paint(svg, svg.da
 const VIEW_NAMES = { all: 'All services', running: 'Running', stopped: 'Stopped', idle: 'Automatic, not running', auto: 'Automatic', manual: 'Manual', disabled: 'Disabled' };
 const CHIP_NAMES = { other: 'Not from Microsoft', trigger: 'Trigger start', delayed: 'Delayed start' };
 let all = [], byId = new Map(), chosen = null, gone = false, shown = [], view = 'all', detailed = false, serial = 0, failure = '';
+/** Services with an action under way, and the startup types chosen but not applied. Both by name in small letters. */
+const work = new Map(), edits = new Map();
+const GUARD = JSON.parse($('guard').textContent);
 const chips = new Set(), sort = { by: 'name', down: false };
 const find = (id) => byId.get(id.toLowerCase());
 
@@ -72,6 +76,7 @@ function fillRow(s) {
   s.stateCell.className = stateClass(s); s.stateCell.textContent = s.state;
   s.startCell.textContent = Model.startText(s);
   s.pidCell.textContent = s.pid || '';
+  s.row.classList.toggle('busy', work.has(s.id.toLowerCase()));
   s.row.ariaLabel = `${s.name}, ${s.state}, ${Model.startText(s)}`; // rows outside the view are not drawn, so their text alone would not be read
 }
 function addService(data) {
@@ -93,6 +98,8 @@ function updateService(s, data) {
 function removeService(s) {
   all.splice(all.indexOf(s), 1);
   byId.delete(s.id.toLowerCase());
+  edits.delete(s.id.toLowerCase());
+  if (asking === s) { $('ask').close(); notify(`${s.name} was removed.`); }
   if (chosen === s) { gone = true; $('rows').removeAttribute('aria-activedescendant'); $('search').removeAttribute('aria-activedescendant'); }
 }
 function draw(top) {
@@ -124,7 +131,8 @@ function count() {
 }
 
 // ---- Details ----
-const facts = (pairs) => el('dl', {}, ...pairs.filter(([, v]) => v).flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]));
+/** Values are text or a part of the page. */
+const facts = (pairs) => el('dl', {}, ...pairs.filter(([, v]) => v).flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', {}, v.nodeType ? v : String(v))]));
 const wait = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${Math.round(ms / 3600000)} h`);
 const none = (text) => el('p', { className: 'none', textContent: text });
 function links(names) {
@@ -147,6 +155,7 @@ function choose(s, reveal) {
   for (const id of ['rows', 'search']) $(id).setAttribute('aria-activedescendant', s.row.id);
   if (reveal) s.row.scrollIntoView({ block: 'nearest' });
   drawDetails(true);
+  drawActions();
 }
 function recoverySteps(recovery) {
   if (!recovery) return [['Steps', 'Could not be read']];
@@ -163,23 +172,23 @@ function drawDetails(top) {
   if (!s || gone) { box.replaceChildren(el('div', { className: 'blank' }, el('p', { textContent: gone ? 'This service was removed.' : 'Choose a service to see its details.' }))); return; }
   // Redrawing would drop the focus and any selected text. Leave the panel alone if nothing in it changed.
   const stops = Model.dependents(all, s.id).filter((id) => Model.live(find(id)));
-  const key = JSON.stringify([s.id, s.name, s.state, s.pid, s.start, s.delayed, s.path, s.account, s.needs, s.problem, s.about, s.file, s.maker, s.triggers, s.recovery, stops, s.needs.map((n) => Boolean(find(n))), detailed]);
+  const key = JSON.stringify([s.id, s.name, s.state, s.pid, s.start, s.delayed, s.path, s.account, s.needs, s.problem, s.about, s.file, s.maker, s.triggers, s.recovery, stops, s.needs.map((n) => Boolean(find(n))), detailed, edits.get(s.id.toLowerCase()), work.has(s.id.toLowerCase())]);
   if (!top && box.key === key) return;
   box.key = key;
   const section = (title, ...content) => [el('h2', { textContent: title }), ...content];
-  const focused = box.contains(document.activeElement);
+  const focused = box.contains(document.activeElement), part = document.activeElement?.id;
   box.replaceChildren(
     el('h1', { textContent: s.name }), el('p', { className: 'id', textContent: s.id }),
     el('span', { className: stateClass(s), textContent: s.state }),
     el('p', { className: 'story', textContent: s.about || (!detailed ? '' : s.about === '' ? 'No description.' : 'The description could not be read.') }),
     ...(s.problem ? [el('p', { className: 'story', textContent: `Windows could not describe this service: ${s.problem}` })] : []),
-    ...section('General', facts([['Startup', Model.startText(s)], ['PID', s.pid], ['Made by', detailed ? s.maker ?? 'Not stated' : ''], ['Command', s.path], ['File', s.file && !s.path.replaceAll('"', '').toLowerCase().startsWith(s.file.toLowerCase()) ? s.file : '']])),
+    ...section('General', facts([['Startup', startupEditor(s)], ['PID', s.pid], ['Made by', detailed ? s.maker ?? 'Not stated' : ''], ['Command', s.path], ['File', s.file && !s.path.replaceAll('"', '').toLowerCase().startsWith(s.file.toLowerCase()) ? s.file : '']])),
     ...section('Log on', facts([['Account', s.account || 'Not stated']])),
     ...section('If it fails', ...(detailed ? [facts(recoverySteps(s.recovery))] : [])),
     ...section('Stopping it also stops', ...(stops.length ? links(stops) : [none('Nothing that is running.')])),
     ...section('Needs', ...(s.needs.length ? links(s.needs) : [none('No other service.')])),
   );
-  if (focused) box.focus({ focusVisible: false });
+  if (focused) (box.contains($(part)) ? $(part) : box).focus({ focusVisible: false });
   if (top) box.scrollTop = 0;
 }
 
@@ -191,7 +200,7 @@ function notify(text) {
   clearTimeout(notify.timer);
   notify.timer = setTimeout(() => note.hidePopover(), 3000 + text.length * 50);
 }
-function redraw() { count(); draw(); drawDetails(); }
+function redraw() { count(); draw(); drawDetails(); drawActions(); }
 function onDetails(details) {
   detailed = true;
   for (const s of all) if (Object.hasOwn(details, s.id)) updateService(s, details[s.id]);
@@ -215,15 +224,157 @@ function onReload({ services, details, fully }) {
   if (fully) notify('List is up to date');
 }
 
+// ---- Actions ----
+const ACTS = { start: 'Start', stop: 'Stop', restart: 'Restart', pause: 'Pause', resume: 'Resume' };
+const startLabel = ({ start, delayed }) => start + (delayed ? ' (delayed)' : '');
+const same = (a, b) => a.start === b.start && a.delayed === b.delayed;
+const startOf = (s) => ({ start: s.start, delayed: Boolean(s.delayed) });
+const isBusy = (s) => work.has(s.id.toLowerCase());
+const usersOf = (s) => Model.dependents(all, s.id).map(find).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+/** The service the open question is about, and what a yes does. */
+let asking = null, onYes = null;
+function ask(s, q, yes) {
+  if (!q) { yes(); return; }
+  if ($('ask').open) $('ask').close();
+  asking = s; onYes = yes;
+  $('ask-title').textContent = q.title;
+  $('ask-text').textContent = q.text;
+  $('ask-list').replaceChildren(...q.list.map((name) => el('li', { textContent: name })));
+  $('ask-list').hidden = !q.list.length;
+  $('ask-yes').textContent = q.yes;
+  $('ask-no').hidden = Boolean(q.only);
+  $('ask').classList.toggle('strong', Boolean(q.strong));
+  $('ask').showModal();
+  $(q.strong ? 'ask-no' : 'ask-yes').focus();
+}
+// Arrives a moment late, when the next question may already be open.
+$('ask').onclose = () => { if (!$('ask').open) asking = onYes = null; };
+$('ask-no').onclick = () => $('ask').close();
+$('ask-yes').onclick = () => { const yes = onYes; $('ask').close(); asking = onYes = null; yes?.(); };
+function send(s, message) {
+  if (isBusy(s)) { notify('The last action is still running.'); return; }
+  work.set(s.id.toLowerCase(), message);
+  const { do: what, ...more } = message;
+  tell(what, more);
+  fillRow(s); drawDetails(); drawActions();
+}
+/** Starts, stops and so on, after asking if something else is affected. */
+function perform(act, s, args) {
+  const why = Actions.fits(s, isBusy(s))[act];
+  if (why) { notify(why); return; }
+  const users = ['stop', 'restart'].includes(act) ? usersOf(s).filter(Model.live) : [];
+  askAndSend(act, s, users, args);
+}
+function askAndSend(act, s, users, args) {
+  const q = Actions.question(act, s, { users, guard: GUARD });
+  ask(s, q, () => send(s, { do: act, id: s.id, ...(args ? { args } : {}), also: users.map((u) => u.id), sure: Boolean(q?.strong) }));
+}
+function changeStartup(s, to, seen, undoes) {
+  const q = to.start === 'Disabled' ? Actions.question('disable', s, { users: usersOf(s), guard: GUARD }) : null;
+  ask(s, q, () => send(s, { do: 'startup', id: s.id, to, seen, ...(undoes ? { undoes } : {}), sure: Boolean(q?.strong) }));
+}
+/** The startup type in the details: a menu, then Apply and Cancel. Nothing is sent before Apply. */
+function startupEditor(s) {
+  if (!s.start) return Model.startText(s);
+  if (s.per_user) return el('span', {}, Model.startText(s), none('Windows makes this service for each user. Its startup type cannot be changed here.'));
+  const key = s.id.toLowerCase(), edit = edits.get(key), now = startOf(s);
+  const set = (to) => { if (same(to, now)) edits.delete(key); else edits.set(key, { to, seen: edit?.seen ?? now }); drawDetails(); $('startup')?.focus({ focusVisible: false }); };
+  const button = el('button', { id: 'startup', className: 'chip', ariaHasPopup: 'menu', onclick: () => {
+    const box = button.getBoundingClientRect();
+    openMenu($('menu'), [{ start: 'Automatic', delayed: false }, { start: 'Automatic', delayed: true }, { start: 'Manual', delayed: false }, { start: 'Disabled', delayed: false }].map((to) => [startLabel(to), () => set(to)]), box.left, box.bottom + 4, () => $('startup'));
+  } }, startLabel(edit?.to ?? now), icon('down'));
+  button.setAttribute('aria-label', `Startup type: ${startLabel(edit?.to ?? now)}`);
+  if (!edit) return el('span', {}, button, ...(s.triggers && s.start !== 'Disabled' ? [none('Windows also starts it when something needs it.')] : []));
+  return el('span', {}, button, el('div', { className: 'choice' },
+    el('button', { id: 'apply', className: 'chip main', textContent: 'Apply', disabled: isBusy(s), onclick: () => changeStartup(s, edit.to, edit.seen) }),
+    el('button', { id: 'cancel', className: 'chip', textContent: 'Cancel', disabled: isBusy(s), onclick: () => { edits.delete(key); drawDetails(); $('startup')?.focus({ focusVisible: false }); } })));
+}
+const target = () => (chosen && !gone ? chosen : null);
+function drawActions() {
+  const s = target(), why = s ? Actions.fits(s, isBusy(s)) : null;
+  for (const b of document.querySelectorAll('[data-act]')) {
+    const no = why ? why[b.dataset.act] : 'Choose a service first.';
+    b.ariaDisabled = no ? 'true' : null;
+    b.title = no || `${ACTS[b.dataset.act]} ${s.name}`;
+  }
+}
+for (const b of document.querySelectorAll('[data-act]')) b.onclick = () => { const s = target(); if (s) perform(b.dataset.act, s); else notify('Choose a service first.'); };
+function actionEntries(s) {
+  const why = Actions.fits(s, isBusy(s));
+  return [...Object.entries(ACTS).map(([act, label]) => [label, () => perform(act, s), why[act]]), ['Start with parameters…', () => openParams(s), why.start]];
+}
+function openActions() {
+  const s = target(), box = $('act-more').getBoundingClientRect();
+  if (!s) { notify('Choose a service first.'); return; }
+  openMenu($('menu'), actionEntries(s), box.left, box.bottom + 6, $('act-more'));
+}
+$('act-more').onclick = openActions;
+$('menu').addEventListener('toggle', (e) => $('act-more').setAttribute('aria-expanded', e.newState === 'open' && $('menu').back === $('act-more')));
+function openParams(s) {
+  $('params-title').textContent = `Start ${s.name}`;
+  $('params').service = s;
+  $('params').showModal();
+  $('words').focus();
+}
+$('params').onclose = () => { if (!$('params').open) $('words').value = ''; };
+$('params-no').onclick = () => $('params').close();
+$('params-yes').onclick = () => { const s = $('params').service, words = $('words').value.trim(); $('params').close(); $('words').value = ''; if (find(s.id)) perform('start', find(s.id), words); else notify(`${s.name} was removed.`); };
+$('words').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('params-yes').click(); } };
+
+function onSlow({ id }) { const s = find(id); if (s) notify(`Still working on ${s.name}.`); }
+function onAnswer({ id, do: what, to, undoes, answer: a }) {
+  const sent = work.get(id.toLowerCase());
+  work.delete(id.toLowerCase());
+  const s = find(id);
+  if (!s) { notify(a.text || (a.kind === 'done' ? 'Done. The service is gone now.' : 'This service was removed.')); return; }
+  const before = s.state;
+  if (a.kind === 'done' && what === 'startup') { Object.assign(s, to); edits.delete(id.toLowerCase()); }
+  fillRow(s); redraw();
+  const again = (q, more) => ask(s, q, () => send(s, { ...sent, ...more }));
+  switch (a.kind) {
+    case 'done':
+      if (what === 'startup') notify(undoes ? `${s.name} is back to ${startLabel(to)}.` : `${s.name}: ${startLabel(to)}.${to.start === 'Disabled' && before !== 'Stopped' ? ' It keeps running until it stops.' : ''}`);
+      else if (a.exit === 0) notify(`${s.name} started and ended again by itself. Some services do that when there is nothing to do.`);
+      else notify(`${s.name} ${{ start: 'started', stop: 'stopped', pause: 'paused', resume: 'resumed', restart: 'restarted' }[what]}.`);
+      break;
+    case 'also': askAndSend(what, s, a.users.map((u) => find(u) ?? { id: u, name: u }).sort((x, y) => x.name.localeCompare(y.name))); break;
+    case 'sure': again({ title: 'Are you sure?', text: GUARD[id.toLowerCase()] ?? 'Windows needs this service, or one that stops with it.', list: [], yes: 'Continue', strong: true }, { sure: true }); break;
+    case 'changed':
+      if (same(a.now, sent.to)) { edits.delete(id.toLowerCase()); Object.assign(s, a.now); fillRow(s); redraw(); notify(`${s.name} is already ${startLabel(a.now)}.`); break; }
+      again({ title: 'Changed by another program', text: `The startup type of ${s.name} is now ${startLabel(a.now)}. Change it to ${startLabel(sent.to)} anyway?`, list: [], yes: 'Change anyway', strong: sent.sure }, { seen: a.now });
+      break;
+    case 'busy': notify(`${s.name} is still busy with something else.`); break;
+    case 'declined': notify('Nothing was changed. Windows needs your permission for this.'); break;
+    case 'lost': notify('The connection to the part with admin rights ended. Check whether the action was carried out.'); break;
+    default:
+      // What is left stopped matters more than a note that goes away.
+      if (a.stopped?.length) ask(s, { title: 'Some services are still stopped', text: a.text, list: a.stopped, yes: 'OK', only: true }, null);
+      else notify(a.text || 'This did not work.');
+  }
+}
+
+// ---- Changes ----
+$('open-changes').onclick = () => { tell('changes'); $('changes').showModal(); };
+$('close-changes').onclick = () => $('changes').close();
+function onChanges(entries) {
+  $('no-changes').hidden = entries.length > 0;
+  $('change-list').replaceChildren(...entries.slice(0, 500).map((e) => {
+    const s = find(e.id), now = s?.start ? startLabel(startOf(s)) : 'unknown';
+    const undo = e.undone ? el('small', { textContent: 'Undone' }) : el('button', { className: 'chip', textContent: 'Undo', onclick: () => { const now = find(e.id); if (now) changeStartup(now, e.old, e.new, e.key); else notify('This service was removed.'); } });
+    if (!e.undone) undo.setAttribute('aria-label', `Undo: ${e.name} back to ${startLabel(e.old)}`);
+    return el('li', {}, el('div', {}, el('b', { textContent: e.name }), el('p', { textContent: `${startLabel(e.old)} to ${startLabel(e.new)}${e.certain ? '' : `. May have been changed. It is ${now} now.`}` }), el('small', { textContent: new Date(e.time * 1000).toLocaleString() + (e.undoes ? ', undo' : '') })), undo);
+  }));
+}
+
 // ---- Menus ----
-/** Opens a menu with these entries: [label, what to do]. */
+/** Opens a menu with these entries: [label, what to do, why it is not possible]. `back` gets the focus afterwards. */
 function openMenu(menu, entries, x, y, back) {
-  menu.replaceChildren(...entries.map(([label, act]) => el('button', { role: 'menuitem', tabIndex: -1, textContent: label, onclick: () => { menu.hidePopover(); act(); } })));
+  menu.replaceChildren(...entries.map(([label, act, why]) => el('button', { role: 'menuitem', tabIndex: -1, textContent: label, ariaDisabled: why ? 'true' : null, title: why || '', onclick: () => { menu.hidePopover(); if (why) notify(why); else act(); } })));
   menu.back = back;
   menu.showPopover();
   menu.style.left = `${Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4))}px`;
   menu.style.top = `${Math.max(4, Math.min(y, innerHeight - menu.offsetHeight - 4))}px`;
-  menu.firstChild.focus({ focusVisible: false });
+  (menu.querySelector(':not([aria-disabled])') ?? menu.firstChild).focus({ focusVisible: false });
 }
 for (const menu of document.querySelectorAll('.menu')) {
   menu.onkeydown = (e) => {
@@ -234,7 +385,7 @@ for (const menu of document.querySelectorAll('.menu')) {
     e.stopPropagation();
   };
   menu.onpointermove = (e) => e.target.closest('button')?.focus({ focusVisible: false });
-  menu.addEventListener('beforetoggle', (e) => { if (e.newState === 'closed' && menu.contains(document.activeElement)) menu.back?.focus({ focusVisible: false }); });
+  menu.addEventListener('beforetoggle', (e) => { if (e.newState === 'closed' && menu.contains(document.activeElement)) (typeof menu.back === 'function' ? menu.back() : menu.back)?.focus({ focusVisible: false }); });
 }
 addEventListener('contextmenu', (e) => {
   if (e.target.matches?.('input[type=text]') && e.button === 2) return; // Windows' own menu, for pasting
@@ -247,7 +398,7 @@ addEventListener('contextmenu', (e) => {
   if (byKey) s.row.scrollIntoView({ block: 'nearest' });
   const box = s.row.getBoundingClientRect(), [x, y] = byKey ? [box.left + 24, box.bottom] : [e.clientX, e.clientY];
   const copy = (what) => () => tell('copy', { id: s.id, what });
-  openMenu($('menu'), [['Copy name', copy('name')], ['Copy service name', copy('id')], ['Copy path', copy('path')], ['Open file location', () => tell('folder', { id: s.id })]], x, y, byKey ? e.target : $('rows'));
+  openMenu($('menu'), [...actionEntries(s), ['Copy name', copy('name')], ['Copy service name', copy('id')], ['Copy path', copy('path')], ['Open file location', () => tell('folder', { id: s.id })]], x, y, byKey ? e.target : $('rows'));
 });
 $('export').onclick = () => {
   const save = (kind) => () => { if (shown.length) tell('export', { kind, ids: shown.map((s) => s.id) }); else notify('There is nothing in the list to export.'); };
@@ -286,7 +437,7 @@ addEventListener('keydown', (e) => {
   if (e.altKey || e.metaKey) return;
   const key = e.key.toLowerCase();
   if (e.key === 'F5' || (e.ctrlKey && key === 'r')) { e.preventDefault(); if (!e.repeat) tell('reload'); return; }
-  if ($('settings').open) return; // nothing behind an open window reacts to keys
+  if (document.querySelector('dialog[open]')) return; // nothing behind an open window reacts to keys
   if (e.ctrlKey) {
     if (key === 'f') { e.preventDefault(); $('search').focus(); $('search').select(); }
     if (key === ',') { e.preventDefault(); openSettings(); }
