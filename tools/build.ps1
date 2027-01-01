@@ -1,5 +1,5 @@
 ﻿# Builds or tests the app. The build folder is short on purpose: long paths break the linker.
-#   tools\build.ps1          release exe, copied to app\target\ServicesReimagined.exe
+#   tools\build.ps1          release exe, copied to app\target\ServicesReimagined.exe, and the same file as Services-Reimagined-Setup.exe
 #   tools\build.ps1 -Test    all tests
 param([switch]$Test, [string]$Target = "$env:TEMP\services-app-build")
 $root = Split-Path $PSScriptRoot
@@ -23,6 +23,8 @@ try {
         if ($LASTEXITCODE) { throw 'build failed' }
         New-Item -ItemType Directory -Force target | Out-Null
         Copy-Item "$Target\release\services-app.exe" target\ServicesReimagined.exe -Force
-        'built target\ServicesReimagined.exe'
+        # The same program. Its name makes it the setup.
+        Copy-Item "$Target\release\services-app.exe" target\Services-Reimagined-Setup.exe -Force
+        'built target\ServicesReimagined.exe and target\Services-Reimagined-Setup.exe'
     }
 } finally { Pop-Location }

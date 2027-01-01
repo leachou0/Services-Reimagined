@@ -9,12 +9,14 @@ mod export;
 mod guard;
 mod helper;
 mod history;
+mod install;
 mod jobs;
 mod measure;
 mod page;
 mod pipe;
 mod reader;
 mod setting;
+mod setup;
 mod trust;
 mod shell;
 mod watch;
@@ -31,8 +33,8 @@ use tao::{
     dpi::{LogicalPosition, LogicalSize},
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy},
-    platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
-    window::{ResizeDirection, Window, WindowBuilder},
+    platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
+    window::{Icon, ResizeDirection, Window, WindowBuilder},
 };
 use watch::{Job, Keeper};
 use windows::Win32::Foundation::{COLORREF, HWND};
@@ -65,6 +67,8 @@ fn data_folder() -> PathBuf { std::env::var_os("LOCALAPPDATA").map_or_else(std::
 fn reply(mime: &str, rules: &str, data: impl Into<Cow<'static, [u8]>>) -> Response<Cow<'static, [u8]>> {
     Response::builder().header("Content-Type", mime).header("Content-Security-Policy", rules).header("X-Content-Type-Options", "nosniff").header("Cache-Control", "no-store").body(data.into()).unwrap()
 }
+/// The app's own icon, for the taskbar.
+fn icon() -> Option<Icon> { Icon::from_resource(1, None).ok() }
 fn round_corners(window: &Window) {
     let round = DWMWCP_ROUND;
     unsafe { let _ = DwmSetWindowAttribute(HWND(window.hwnd() as _), DWMWA_WINDOW_CORNER_PREFERENCE, &round as *const _ as _, size_of_val(&round) as u32); }
@@ -183,7 +187,7 @@ fn run(measure: Option<String>) -> Result<(), String> {
     let events = EventLoopBuilder::<Ask>::with_user_event().build();
     let (from_page, to) = (events.create_proxy(), events.create_proxy());
 
-    let mut builder = WindowBuilder::new().with_title(APP_NAME).with_min_inner_size(LogicalSize::new(900.0, 560.0)).with_decorations(false).with_undecorated_shadow(true);
+    let mut builder = WindowBuilder::new().with_title(APP_NAME).with_window_icon(icon()).with_min_inner_size(LogicalSize::new(900.0, 560.0)).with_decorations(false).with_undecorated_shadow(true);
     let (mut wide, mut tall) = (1280.0, 840.0);
     if let Some(screen) = events.primary_monitor() {
         // Smaller screens get a window that fits, in the middle.
@@ -278,12 +282,19 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     // First of all, so that nothing else ever runs with admin rights.
     if args.get(1).is_some_and(|a| a == "--helper") { return if let [_, _, name, window] = &args[..] { helper::main(name, window) }; }
+    // The setup's part with admin rights. The number says how it went.
+    if let [_, what, window] = &args[..] && matches!(what.as_str(), "--install-files" | "--remove-files") {
+        std::process::exit(install::work(what == "--install-files", window.parse().unwrap_or(0)) as i32);
+    }
+    let mode = std::env::current_exe().map_or(install::Mode::App, |exe| install::mode(&exe, args.get(1).map(String::as_str)));
+    if mode != install::Mode::App { return fail(setup::run(mode)); }
     mark("program started");
     if args.iter().any(|a| a == "--dump") { return measure::dump(); }
     let measure = args.iter().position(|a| a == "--measure").and_then(|i| args.get(i + 1)).cloned();
-    if let Err(e) = run(measure) {
-        unsafe { MessageBoxW(None, &HSTRING::from(e), &HSTRING::from(APP_NAME), MB_ICONERROR); }
-    }
+    fail(run(measure));
+}
+fn fail(result: Result<(), String>) {
+    if let Err(e) = result { unsafe { MessageBoxW(None, &HSTRING::from(e), &HSTRING::from(APP_NAME), MB_ICONERROR); } }
 }
 
 #[cfg(test)]

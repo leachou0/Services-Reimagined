@@ -43,6 +43,8 @@
 
 There is no release yet. The first one is on its way.
 
+The setup puts the app into `Program Files` and the Start menu, for everyone who uses the PC. Windows asks for permission. To remove it, open **Settings > Apps > Installed apps** in Windows. It asks whether your settings, changes and snapshots should go too.
+
 Made for 64-bit Windows 10 and 11, and tested on Windows 11. It needs the Microsoft WebView2 Runtime, which Windows 11 includes.
 
 ## How to use
@@ -95,7 +97,7 @@ The app also saves one by itself before the first change after each start. It ke
 
 Turn on the switch under **Settings > Run Command**. Then press <kbd>Win</kbd> + <kbd>R</kbd>, type `svc` or `service.msc`, and press Enter. `services.msc` still opens the app that comes with Windows.
 
-Turn the switch off before you delete the app, and on again if you move it.
+Removing an installed app also removes these commands. A person who is not signed in at that moment keeps them, and they then open nothing. If you use the app without the setup, turn the switch off before you delete the file, and on again if you move it.
 
 ### Accounts
 
@@ -130,7 +132,7 @@ Open **Settings** at the bottom left to pick a theme and an accent color.
 
 **Admin rights only for changes.** The window itself runs without them. At the first change, the app starts a second copy of itself, without a window, that has admin rights and makes the changes. It ends when the window closes, or after 10 minutes without a change. A restart that has begun is always finished first.
 
-**Keep the app in a safe folder.** Use a folder that only admins can write to, such as `Program Files`. In a folder like Downloads, another program could replace the file, and you would then give admin rights to the wrong program.
+**Keep the app in a safe folder.** The setup does that for you. Without it, use a folder that only admins can write to, such as `Program Files`. In a folder like Downloads, another program could replace the file, and you would then give admin rights to the wrong program.
 
 **Passwords are never kept.** A password goes to the part with admin rights and from there to Windows. It is never written down. Neither are start parameters.
 

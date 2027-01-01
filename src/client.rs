@@ -95,11 +95,16 @@ fn listen(link: Arc<Link>, open: Open, tell: &impl Fn(&Value, Outcome)) {
 
 /// Starts this same file as admin. Windows asks the person first.
 pub fn start_helper(owner: isize) -> Result<Link, NoStart> {
+    let server = Server::new().map_err(NoStart::Failed)?;
+    let helper = elevate(owner, &format!("--helper {} {}", server.name, std::process::id()))?;
+    server.accept(helper, Duration::from_secs(20)).map_err(NoStart::Failed)
+}
+/// Starts this same file as admin, with these parameters. Call it on a thread that does little else.
+pub fn elevate(owner: isize, parameters: &str) -> Result<Process, NoStart> {
     let failed = |e: String| NoStart::Failed(e);
-    let server = Server::new().map_err(failed)?;
     let file = std::env::current_exe().map_err(|e| failed(e.to_string()))?;
     let (file, folder) = (HSTRING::from(file.as_os_str()), HSTRING::from(std::env::var_os("SystemRoot").unwrap_or_default().as_os_str()));
-    let parameters = HSTRING::from(format!("--helper {} {}", server.name, std::process::id()));
+    let parameters = HSTRING::from(parameters);
     let mut info = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
         fMask: SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC,
@@ -117,7 +122,7 @@ pub fn start_helper(owner: isize) -> Result<Link, NoStart> {
         if let Err(e) = ShellExecuteExW(&mut info) { return Err(if e.code() == ERROR_CANCELLED.to_hresult() { NoStart::Declined } else { failed(e.message()) }); }
     }
     if info.hProcess.is_invalid() { return Err(failed("Windows gave no access to it.".into())); }
-    server.accept(Process::from_handle(info.hProcess), Duration::from_secs(20)).map_err(failed)
+    Ok(Process::from_handle(info.hProcess))
 }
 
 /// Splits start parameters the way Windows does.

@@ -23,7 +23,12 @@ const html = (list) => {
   for (const [name, text] of Object.entries(parts)) out = out.replace(`%%${name}%%`, () => text);
   return out;
 };
-const server = http.createServer((q, r) => { r.setHeader('Content-Type', 'text/html; charset=utf-8'); r.end(q.url === '/' ? html(LIST) : q.url === '/broken' ? html({ error: 'Access is denied.' }) : ''); });
+const setup = (what) => {
+  let out = ui('setup.html').replaceAll(' nonce="%%NONCE%%"', '');
+  for (const [name, text] of Object.entries({ STYLE: ui('base.css') + ui('app.css') + ui('setup.css'), THEME: ui('theme.js'), APP: ui('setup.js'), SETUP: JSON.stringify(what) })) out = out.replace(`%%${name}%%`, () => text);
+  return out;
+};
+const server = http.createServer((q, r) => { r.setHeader('Content-Type', 'text/html; charset=utf-8'); r.end(q.url === '/' ? html(LIST) : q.url.startsWith('/setup?') ? setup(JSON.parse(decodeURIComponent(q.url.slice(7)))) : q.url === '/broken' ? html({ error: 'Access is denied.' }) : ''); });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const home = `http://127.0.0.1:${server.address().port}`;
 
@@ -524,6 +529,28 @@ check('the link opens outside', [await sent(), await js('location.pathname')], [
 await js('$("close-settings").click()'); await js('openSettings()');
 check('it opens again where it was', await page(), 'page-about');
 await js('$("close-settings").click(); localStorage.clear()');
+
+// ---- Setup window ----
+await cdp('Emulation.setDeviceMetricsOverride', { width: 440, height: 380, deviceScaleFactor: 2, mobile: false });
+const begin = (what) => visit(`/setup?${encodeURIComponent(JSON.stringify({ version: '9.8.7', ...what }))}`);
+const seen = () => js('[$("title").textContent, $("go").textContent, $("go").disabled, $("close").disabled]');
+const fits = () => js('[document.querySelector("main").clientWidth === innerWidth, document.querySelector("main").clientHeight === innerHeight, document.querySelector("main").scrollHeight <= innerHeight, $("go").offsetHeight === 36, $("choice").hidden || $("data").offsetWidth === 36].every(Boolean)');
+const pressed = async () => (await js('sent.splice(0)')).filter((m) => m.do === 'go' || m.do === 'close');
+await begin({ remove: false, installed: false });
+check('setup offers to install', await seen(), ['Install Services Reimagined 9.8.7', 'Install', false, false]);
+check('setup has nothing to choose when it installs', await js('$("choice").hidden')); check('setup fits', await fits()); await shot('setup-install');
+await js('$("go").click()'); check('setup asks once', await pressed(), [{ do: 'go', data: false }]);
+check('setup waits', await seen(), ['Install Services Reimagined 9.8.7', 'Installing', true, true]);
+await js('dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))'); check('Esc does nothing meanwhile', await pressed(), []);
+await call('onSetup', { declined: true }); check('No to Windows is said, and it can be tried again', [await js('$("text").textContent'), (await seen())[2]], ['Windows got no permission, so nothing was changed.', false]);
+await call('onSetup', { problem: '<b>Services Reimagined is open.</b> Close it, then try again. The program could not be copied. There is not enough space on the disk.' });
+check('a problem is said as text', [await js('$("text").className'), await js('$("text").children.length'), await fits()], ['bad', 0, true]); await shot('setup-problem');
+await call('onSetup', { done: true }); check('done is said', (await seen())[0], 'Services Reimagined is installed');
+await begin({ remove: false, installed: true }); check('setup offers to update', (await seen()).slice(0, 2), ['Update to Services Reimagined 9.8.7', 'Update']);
+await begin({ remove: true, installed: true }); check('setup offers to remove, and keeps the data unless pressed', [...(await seen()).slice(0, 2), await js('[$("choice").hidden, $("data").checked]')], ['Remove Services Reimagined?', 'Remove', [false, false]]);
+check('remove fits', await fits()); await shot('setup-remove');
+await js('$("data").click(); $("go").click()'); check('removing the data is passed on', await pressed(), [{ do: 'go', data: true }]);
+await call('onSetup', { done: true }); check('removed is said', (await seen())[0], 'Services Reimagined was removed'); await shot('setup-removed');
 
 check('no errors in the page', errors, []);
 console.log(bad ? `${bad} page checks failed` : 'page checks passed');

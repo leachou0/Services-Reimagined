@@ -32,6 +32,11 @@ pub struct Process(Owned);
 impl Process {
     /// Takes over a handle, for example from starting the process.
     pub fn from_handle(handle: HANDLE) -> Process { Process(Owned(handle)) }
+    /// Waits for its end. The number it ended with, if Windows tells.
+    pub fn ended(&self) -> Option<u32> {
+        let mut code = 0;
+        unsafe { WaitForSingleObject(self.0.0, INFINITE); GetExitCodeProcess(self.0.0, &mut code) }.ok().map(|()| code)
+    }
     pub fn open(id: u32) -> Result<Process, String> {
         let open = || unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, id) };
         // The window belongs to someone else if a standard user typed another account's password.

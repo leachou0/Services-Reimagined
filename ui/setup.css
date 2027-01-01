@@ -1,0 +1,11 @@
+.installer { display: block; }
+.installer main { height: 100%; align-items: center; justify-content: center; gap: 12px; padding: 28px 36px; border-radius: 0; text-align: center; background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 16%, var(--bg)), var(--bg) 62%); }
+.installer .grip { position: fixed; inset: 0 0 auto; z-index: 1; height: 52px; app-region: drag; }
+#close { position: fixed; top: 8px; right: 8px; z-index: 2; app-region: no-drag; }
+.installer .mark { flex: none; width: 64px; height: 64px; padding: 12px; border-radius: 16px; background: var(--badge); color: var(--accent); }
+#text { flex: none; min-height: 42px; color: var(--soft); text-wrap: balance; }
+#text.bad { color: var(--red); }
+.installer .box { flex: none; align-self: stretch; text-align: left; }
+#go { flex: none; min-width: 148px; height: 36px; padding: 0 18px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.finished #choice, .finished #go { visibility: hidden; }
+@media (hover: hover) and (pointer: fine) { #go:enabled:hover { background: var(--accent-hover); } }

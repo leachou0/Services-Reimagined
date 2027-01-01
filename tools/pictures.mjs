@@ -1,5 +1,6 @@
 // Makes the pictures in docs for the README, with made-up data, in a hidden Edge. Nothing of this PC is in them.
-//   node tools/pictures.mjs
+//   node tools/pictures.mjs        the pictures
+//   node tools/pictures.mjs icon   only assets/icon.ico
 import { spawn } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -60,10 +61,11 @@ const BANNER = `<!doctype html><style>body { margin: 0; width: 2400px; height: 5
   span::after { content: "Services Reimagined"; position: absolute; inset: 0; background: linear-gradient(#efbcdc 20%, #d688bd 48%, transparent 78%) text; }</style><span>Services Reimagined</span>`;
 const button = (text) => `<!doctype html><style>${FONT}
   b { display: inline-block; margin: 26px 46px 24px; padding: 0 78px; height: 134px; font: 600 54px/132px Inter; letter-spacing: -.01em; white-space: nowrap; color: #2a0f22; border-radius: 67px; background: linear-gradient(#f3cbe3, #e3a2cd 46%, #dc93c3 52%, #e3a5d0); box-shadow: inset 0 3px 2px rgb(255 255 255 / .55), inset 0 -8px 14px rgb(170 80 140 / .35), 0 6px 14px rgb(0 0 0 / .28); }</style><b>${text}</b>`;
+const ICON = `<!doctype html><style>body { margin: 0; } svg { display: block; width: 100vw; height: 100vh; }</style><svg viewBox="0 0 32 32" fill="none" stroke="#d688bd" stroke-width="2.3" stroke-linecap="round"><rect x="1" y="1" width="30" height="30" rx="7.5" fill="#17181f" stroke="#3a3b45" stroke-width=".8"/><g transform="translate(4 4)"><circle cx="8" cy="7" r="2.6"/><circle cx="16" cy="17" r="2.6"/><path d="M10.6 7H20M4 7h1.4M4 17h9.4m5.200 0H20"/></g></svg>`;
 const server = http.createServer((q, r) => {
   if (q.url.endsWith('.woff2')) { r.setHeader('Content-Type', 'font/woff2'); r.end(file(`assets${q.url}`)); return; }
   r.setHeader('Content-Type', 'text/html; charset=utf-8');
-  r.end(q.url === '/app' ? page() : q.url === '/banner' ? BANNER : q.url.startsWith('/button?') ? button(decodeURIComponent(q.url.slice(8))) : FRAME);
+  r.end(q.url === '/app' ? page() : q.url === '/banner' ? BANNER : q.url === '/icon' ? ICON : q.url.startsWith('/button?') ? button(decodeURIComponent(q.url.slice(8))) : FRAME);
 });
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const home = `http://127.0.0.1:${server.address().port}`;
@@ -89,6 +91,15 @@ fs.mkdirSync(docs, { recursive: true });
 const save = async (name) => { await sleep(450); fs.writeFileSync(new URL(`${name}.png`, docs), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); console.log(name); };
 const go = async (where) => { await cdp('Page.navigate', { url: home + where }); await sleep(350); await js('document.fonts.ready.then(() => 0)'); };
 
+if (process.argv[2] === 'icon') {
+  const sizes = [16, 20, 24, 32, 40, 48, 64, 256], pictures = [];
+  for (const px of sizes) { await size(px, px, 1); await go('/icon'); pictures.push(Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); }
+  const head = Buffer.alloc(6 + 16 * sizes.length); head.writeUInt16LE(1, 2); head.writeUInt16LE(sizes.length, 4);
+  let at = head.length;
+  sizes.forEach((px, i) => { const e = 6 + 16 * i; head[e] = head[e + 1] = px % 256; head.writeUInt16LE(1, e + 4); head.writeUInt16LE(32, e + 6); head.writeUInt32LE(pictures[i].length, e + 8); head.writeUInt32LE(at, e + 12); at += pictures[i].length; });
+  fs.writeFileSync(new URL('assets/icon.ico', root), Buffer.concat([head, ...pictures])); console.log('icon');
+  edge.kill(); process.exit(0);
+}
 await size(2400, 500, 1); await go('/banner'); await save('banner');
 for (const [name, text] of [['download', 'Download'], ['usage', 'How to use'], ['safety', 'Safety'], ['license', 'License']]) {
   await size(1200, 184, 1); await go(`/button?${encodeURIComponent(text)}`);

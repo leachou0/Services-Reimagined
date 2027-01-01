@@ -25,6 +25,15 @@ pub fn page(list: &Result<Vec<Service>, String>, nonce: &str) -> String {
         .replace("%%NONCE%%", nonce)
         .replacen("%%LIST%%", &list, 1) // last, so service text is never searched
 }
+/// The page of the small window that installs or removes the app.
+pub fn setup(what: &Value, nonce: &str) -> String {
+    include_str!("../ui/setup.html")
+        .replace("%%STYLE%%", concat!(include_str!("../ui/base.css"), include_str!("../ui/app.css"), include_str!("../ui/setup.css")))
+        .replace("%%THEME%%", include_str!("../ui/theme.js"))
+        .replace("%%APP%%", include_str!("../ui/setup.js"))
+        .replace("%%SETUP%%", &what.to_string())
+        .replace("%%NONCE%%", nonce)
+}
 /// "#rrggbb" to its parts.
 pub fn color(text: &str) -> Option<(u8, u8, u8)> {
     let hex = text.trim().strip_prefix('#').filter(|h| h.len() == 6 && h.bytes().all(|b| b.is_ascii_hexdigit()))?;
@@ -47,7 +56,7 @@ mod tests {
         assert!(html.contains("\"name\":\"%%NONCE%%\""));
     }
     #[test]
-    fn no_placeholder_is_left() { assert!(!page(&Ok(vec![]), "n").contains("%%")); }
+    fn no_placeholder_is_left() { assert!(!page(&Ok(vec![]), "n").contains("%%") && !setup(&json!({}), "n").contains("%%")); }
     #[test]
     fn a_failed_read_still_gives_a_page_with_the_reason() {
         assert!(page(&Err("Access is denied.".into()), "n").contains(r#"{"error":"Access is denied."}"#));
