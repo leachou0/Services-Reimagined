@@ -79,8 +79,13 @@
     <fieldset><legend>Accent color</legend><div class="box" id="accents"></div></fieldset>
   </section>
   <section class="page" id="page-keyboard" hidden>
-    <h1>Keyboard</h1><p>These work in the main window.</p>
-    <dl class="box keys">
+    <h1>Keyboard</h1><p>Commands and shortcuts.</p>
+    <fieldset><legend>Open from anywhere</legend><div class="box">
+      <label class="switch"><input id="run-commands" type="checkbox" role="switch" aria-describedby="run-about run-why" disabled><span>Open this app with svc or service.msc</span></label>
+      <p id="run-about">Press <kbd>Win</kbd><kbd>R</kbd>, type one of them and press Enter. services.msc still opens the app that comes with Windows.</p>
+      <p id="run-why" class="why" role="status"></p>
+    </div></fieldset>
+    <fieldset><legend>In the main window</legend><dl class="box keys">
       <div><dt>Search</dt><dd><kbd>Ctrl</kbd><kbd>F</kbd></dd></div>
       <div><dt>Clear the search</dt><dd><kbd>Esc</kbd></dd></div>
       <div><dt>Move through the list</dt><dd><kbd>↑</kbd><kbd>↓</kbd></dd></div>
@@ -90,12 +95,7 @@
       <div><dt>Menu of the chosen service</dt><dd><kbd>Shift</kbd><kbd>F10</kbd></dd></div>
       <div><dt>Read everything again</dt><dd><kbd>F5</kbd></dd></div>
       <div><dt>Open settings</dt><dd><kbd>Ctrl</kbd><kbd>,</kbd></dd></div>
-    </dl>
-    <fieldset><legend>Open from anywhere</legend><div class="box">
-      <label class="switch"><input id="run-commands" type="checkbox" role="switch" aria-describedby="run-about run-why" disabled><span>Open this app with svc or service.msc</span></label>
-      <p id="run-about">Press <kbd>Win</kbd><kbd>R</kbd>, type one of them and press Enter. services.msc still opens the app that comes with Windows.</p>
-      <p id="run-why" class="why" role="status"></p>
-    </div></fieldset>
+    </dl></fieldset>
   </section>
   <section class="page" id="page-apps" hidden>
     <h1>Other apps</h1><p>More from Mei. Free and open source.</p>
