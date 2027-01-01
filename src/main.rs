@@ -1,4 +1,5 @@
 #![windows_subsystem = "windows"]
+mod accounts;
 mod actions;
 mod client;
 mod control;

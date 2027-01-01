@@ -35,7 +35,7 @@ impl Process {
     pub fn open(id: u32) -> Result<Process, String> {
         let open = || unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, false, id) };
         // The window belongs to someone else if a standard user typed another account's password.
-        open().or_else(|_| with_debug_right(open)).map(|h| Process(Owned(h))).map_err(|e| e.message())
+        open().or_else(|_| with_privilege(SE_DEBUG_NAME, open)).map(|h| Process(Owned(h))).map_err(|e| e.message())
     }
     fn id(&self) -> u32 { unsafe { GetProcessId(self.0.0) } }
     /// Volume and number of the file it runs. Paths can be written in many ways, this cannot.
@@ -55,14 +55,17 @@ impl Process {
         ours.is_some() && self.file() == ours
     }
 }
-/// Lets this one call open a process of another user, if this process is an admin's.
-fn with_debug_right<T>(act: impl Fn() -> windows::core::Result<T>) -> windows::core::Result<T> {
+/// Turns on a privilege for one call. Without admin rights the call just runs without it.
+pub fn with_privilege<T>(name: PCWSTR, act: impl FnOnce() -> windows::core::Result<T>) -> windows::core::Result<T> {
+    // It belongs to the whole process, so one call must not turn off what another one needs.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     unsafe {
         let mut token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &mut token)?;
         let token = Owned(token);
         let mut right = TOKEN_PRIVILEGES { PrivilegeCount: 1, ..Default::default() };
-        LookupPrivilegeValueW(None, SE_DEBUG_NAME, &mut right.Privileges[0].Luid)?;
+        LookupPrivilegeValueW(None, name, &mut right.Privileges[0].Luid)?;
         right.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
         AdjustTokenPrivileges(token.0, false, Some(&right), 0, None, None)?;
         let result = act();

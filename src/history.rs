@@ -2,9 +2,8 @@
 //!
 //! A change gets one line before it is sent and one when it has ended. If the app dies in between, the first line is
 //! still there, so no change is ever missing from the list.
-use crate::control::Startup;
-use crate::jobs::{parse_startup, startup_json};
 use crate::reader::Service;
+use crate::setting::{Setting, Startup};
 use serde_json::{Map, Value, json};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -24,8 +23,8 @@ pub struct Entry {
     pub time: u64,
     pub id: String,
     pub name: String,
-    pub old: Startup,
-    pub new: Startup,
+    pub old: Setting,
+    pub new: Setting,
     /// The entry this one takes back.
     pub undoes: Option<String>,
     /// False if the app never learned how it ended.
@@ -33,16 +32,18 @@ pub struct Entry {
     pub undone: bool,
 }
 impl Entry {
-    pub fn new(id: &str, name: &str, old: Startup, new: Startup, undoes: Option<String>) -> Result<Entry, String> {
+    pub fn new(id: &str, name: &str, old: Setting, new: Setting, undoes: Option<String>) -> Result<Entry, String> {
         let time = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         Ok(Entry { key: crate::pipe::random()?, time, id: id.into(), name: name.into(), old, new, undoes, certain: false, undone: false })
     }
     fn read(v: &Value) -> Option<Entry> {
         let text = |k: &str| v[k].as_str().map(str::to_string);
-        Some(Entry { key: text("key")?, time: v["time"].as_u64()?, id: text("id")?, name: text("name")?, old: parse_startup(&v["old"])?, new: parse_startup(&v["new"])?, undoes: text("undoes"), certain: false, undone: false })
+        // Lines from before there were other kinds do not name theirs.
+        let kind = if v["kind"].is_null() { "startup" } else { v["kind"].as_str()? };
+        Some(Entry { key: text("key")?, time: v["time"].as_u64()?, id: text("id")?, name: text("name")?, old: Setting::parse(kind, &v["old"])?, new: Setting::parse(kind, &v["new"])?, undoes: text("undoes"), certain: false, undone: false })
     }
     pub fn to_json(&self) -> Value {
-        json!({ "key": self.key, "time": self.time, "id": self.id, "name": self.name, "old": startup_json(self.old), "new": startup_json(self.new),
+        json!({ "key": self.key, "time": self.time, "id": self.id, "name": self.name, "kind": self.new.kind(), "old": self.old.to_json(), "new": self.new.to_json(),
             "undoes": self.undoes, "certain": self.certain, "undone": self.undone })
     }
 }
@@ -90,7 +91,7 @@ fn is_automatic(name: &str) -> bool {
 }
 fn save_snapshot(folder: &Path, services: &[Service], name: &str) -> Result<(), String> {
     let folder = folder.join(SNAPSHOTS);
-    let all: Map<String, Value> = services.iter().filter_map(|s| Some((s.id.clone(), startup_json(Startup { start: s.start?, delayed: s.delayed })))).collect();
+    let all: Map<String, Value> = services.iter().filter_map(|s| Some((s.id.clone(), Setting::Startup(Startup { start: s.start?, delayed: s.delayed }).to_json()))).collect();
     let save = || {
         std::fs::create_dir_all(&folder)?;
         let mut file = std::fs::File::create(folder.join(name))?;
@@ -117,7 +118,7 @@ mod tests {
         fn new(name: &str) -> Folder { let f = std::env::temp_dir().join(format!("services-app-history-{name}-{}", std::process::id())); let _ = std::fs::remove_dir_all(&f); std::fs::create_dir_all(&f).unwrap(); Folder(f) }
     }
     impl Drop for Folder { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
-    fn entry(id: &str) -> Entry { Entry::new(id, "A \"name\"\nİ", MANUAL, LATER, None).unwrap() }
+    fn entry(id: &str) -> Entry { Entry::new(id, "A \"name\"\nİ", Setting::Startup(MANUAL), Setting::Startup(LATER), None).unwrap() }
     fn ids(f: &Folder) -> Vec<String> { load(&f.0).into_iter().map(|e| e.id).collect() }
 
     #[test]
@@ -127,6 +128,26 @@ mod tests {
         let (a, b) = (entry("a"), entry("b"));
         for e in [&a, &b] { begin(&f.0, e).unwrap(); finish(&f.0, &e.key, true).unwrap(); }
         assert_eq!(load(&f.0), [Entry { certain: true, ..b }, Entry { certain: true, ..a }]);
+    }
+    #[test]
+    fn lines_from_step_2_still_load() {
+        let f = Folder::new("before");
+        std::fs::write(f.0.join(FILE), concat!(r#"{"id":"a","key":"k1","name":"A","new":{"delayed":false,"start":"Disabled"},"old":{"delayed":true,"start":"Automatic"},"time":5,"undoes":null}"#, "\n\n", r#"{"key":"k1","made":true}"#, "\n")).unwrap();
+        let all = load(&f.0);
+        assert_eq!((all.len(), &all[0].old, all[0].certain), (1, &Setting::Startup(LATER), true));
+    }
+    #[test]
+    fn all_kinds_come_back() {
+        use crate::setting::{Login, Recovery, Step};
+        let f = Folder::new("kinds");
+        let login = |a: &str| Setting::Login(Login { account: a.into(), desktop: false });
+        let recovery = |ms| Setting::Recovery(Recovery { reset: 9, steps: vec![(Step::Restart, ms)], ..Default::default() });
+        let all = [Entry::new("a", "A", login("LocalSystem"), login(r".\Ann"), None).unwrap(), Entry::new("b", "B", recovery(1), recovery(1500), None).unwrap(), entry("c")];
+        for e in &all { begin(&f.0, e).unwrap(); }
+        let mut back = load(&f.0);
+        back.reverse();
+        assert_eq!(back, all);
+        assert_eq!(all.each_ref().map(|e| e.to_json()["kind"].clone()), ["account", "recovery", "startup"]);
     }
     #[test]
     fn changes_that_were_not_made_are_left_out_and_unfinished_ones_are_kept() {
@@ -155,7 +176,7 @@ mod tests {
     fn an_undo_marks_the_first_entry() {
         let f = Folder::new("undo");
         let a = entry("a");
-        let back = Entry::new("a", "A", a.new, a.old, Some(a.key.clone())).unwrap();
+        let back = Entry::new("a", "A", a.new.clone(), a.old.clone(), Some(a.key.clone())).unwrap();
         for e in [&a, &back] { begin(&f.0, e).unwrap(); }
         assert!(!load(&f.0)[1].undone, "not before it is certain");
         finish(&f.0, &back.key, true).unwrap();

@@ -136,6 +136,9 @@ pub fn split_args(text: &str) -> Vec<String> {
 pub fn explain(code: u64, name: &str, starting: bool) -> String {
     if code & crate::control::OWN_NUMBER != 0 { return format!("{name} ended with its own error number {}.", code as u32); }
     if code == crate::control::DRIVER_NEEDS_IT as u64 { return format!("A running driver needs {name}, so this app does not stop it. Nothing was stopped."); }
+    if code == crate::control::PER_USER as u64 { return format!("Windows makes {name} for each user, so it cannot be changed here."); }
+    let windows_says = |code: u32| windows::core::Error::from_hresult(windows::Win32::Foundation::WIN32_ERROR(code).to_hresult()).message().trim().trim_end_matches('.').to_string();
+    if code as u32 & 0xFFFF_0000 == crate::control::UNCHECKED { let code = code as u32 & 0xFFFF; return format!("The account could not be checked, so nothing was changed: {} (error {code}).", windows_says(code)); }
     match code {
         5 if starting => format!("Windows denied access to {name}. Its account may not be allowed to use its files, or Windows protects it."),
         5 => format!("Windows does not allow this for {name}, even for an admin. Some services are protected."),
@@ -144,20 +147,37 @@ pub fn explain(code: u64, name: &str, starting: bool) -> String {
         1053 => format!("{name} did not answer Windows in time."),
         1056 => format!("{name} is already running, so the parameters were not used."),
         1058 => format!("{name} is disabled, or a device it needs is missing."),
-        1060 => format!("{name} no longer exists."),
-        1061 => format!("{name} is busy and cannot do this right now."),
+        1057 => "There is no such user account. Nothing was changed.".into(),
+        1060 => format!("{name} no longer exists."),        1061 => format!("{name} is busy and cannot do this right now."),
         1062 => format!("{name} is not running."),
         1067 => format!("{name} ended unexpectedly."),
         1068 => format!("A service that {name} needs could not start."),
         1069 => format!("{name} could not sign in with its account. The password may have changed."),
         1072 => format!("{name} is about to be deleted. Close other programs that show services, or restart Windows."),
-        _ => format!("{name}: {} (error {code})", windows::core::Error::from_hresult(windows::Win32::Foundation::WIN32_ERROR(code as u32).to_hresult()).message().trim()),
+        1079 => format!("{name} shares its process with other services, and they all must use the same account. Nothing was changed."),
+        1311 => "The company network that knows this account cannot be reached, so the password could not be checked. Nothing was changed.".into(),
+        1326 => "The account name or password is wrong. Nothing was changed.".into(),
+        1327 => "Windows does not let this account sign in, for example because its password is empty. Nothing was changed.".into(),
+        1330 => "The password of this account has expired. Nothing was changed.".into(),
+        1331 => "This account is turned off. Nothing was changed.".into(),
+        1385 => "A Windows policy forbids this account to log on as a service. Nothing was changed.".into(),
+        1793 => "This account has expired. Nothing was changed.".into(),
+        1907 => "This account must first change its password. Nothing was changed.".into(),
+        1909 => "This account is locked after too many wrong passwords. Try again later. Nothing was changed.".into(),
+        _ => format!("{name}: {}. (error {code})", windows_says(code as u32)),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn account_problems_are_told_apart() {
+        let all = [1057, 1079, 1311, 1326, 1327, 1330, 1331, 1385, 1907, 1909, crate::control::PER_USER as u64, crate::control::UNCHECKED as u64 | 53];
+        let texts: std::collections::HashSet<String> = all.iter().map(|&c| explain(c, "Print Spooler", false)).collect();
+        for t in &texts { assert!(!t.starts_with(|c: char| c.is_ascii_digit()) && t.ends_with('.') && !t.contains("(error 1"), "{t}"); }
+        assert!(texts.len() >= 10 && texts.iter().filter(|t| t.contains("password")).count() >= 4, "{texts:#?}");
+    }
     use crate::pipe::tests::pair;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -219,8 +239,8 @@ mod tests {
             let text = explain(code, "Print Spooler", false);
             assert!(text.contains("Print Spooler") && !text.contains(&code.to_string()), "{text}");
         }
-        let other = explain(1079, "X", false);
-        assert!(other.contains("1079") && other.len() > 25, "{other}");
+        let other = explain(1450, "X", false);
+        assert!(other.contains("1450") && other.len() > 25, "{other}");
         assert_eq!(explain(7 | crate::control::OWN_NUMBER, "X", true), "X ended with its own error number 7.");
         assert!(explain(5, "X", true).contains("account") && !explain(5, "X", false).contains("account"), "a start can fail because of the account");
         assert!(explain(crate::control::DRIVER_NEEDS_IT as u64, "X", false).contains("driver"));

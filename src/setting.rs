@@ -66,7 +66,7 @@ impl Setting {
     /// Also the name of the command that changes it.
     pub fn kind(&self) -> &'static str { match self { Setting::Startup(_) => "startup", Setting::Login(_) => "account", Setting::Recovery(_) => "recovery" } }
     /// The same effect, even if it is stored differently.
-    pub fn same(&self, other: &Setting) -> bool { self.same_on(other, &std::env::var("COMPUTERNAME").unwrap_or_default()) }
+    pub fn same(&self, other: &Setting) -> bool { self.same_on(other, crate::accounts::computer()) }
     fn same_on(&self, other: &Setting, pc: &str) -> bool {
         match (self, other) {
             // Windows can keep an old delayed flag on types where it means nothing.
@@ -89,7 +89,7 @@ impl Setting {
     }
     pub fn to_json(&self) -> Value {
         match self {
-            Setting::Startup(s) => json!({ "start": format!("{:?}", s.start), "delayed": s.delayed }),
+            Setting::Startup(s) => json!({ "start": format!("{:?}", s.start), "delayed": s.delayed && s.start == Start::Automatic }),
             Setting::Login(l) => json!({ "account": l.account, "desktop": l.desktop }),
             Setting::Recovery(r) => json!({ "reset": r.reset, "steps": r.steps.iter().map(|(s, ms)| json!([s.number(), ms])).collect::<Vec<_>>(), "program": r.program, "message": r.message, "on_errors": r.on_errors }),
         }

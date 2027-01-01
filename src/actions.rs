@@ -1,11 +1,10 @@
 //! What the page asks for, turned into commands for the helper, and answers turned into what the page shows.
 //! A change of the startup type is written into the change list before it is sent.
 use crate::client::{self, Client, NoStart, Outcome};
-use crate::control::Startup;
 use crate::history::{self, Entry};
-use crate::jobs::{parse_startup, startup_json};
 use crate::pipe::Link;
 use crate::reader::{self, Service};
+use crate::setting::{Setting, Startup};
 use crate::watch::Job;
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -55,19 +54,19 @@ fn prepare(folder: &std::path::Path, world: &impl World, message: &Value, saved:
     if what != "startup" {
         return Ok(json!({ "do": what, "id": id, "sure": sure, "also": message["also"], "args": client::split_args(message["args"].as_str().unwrap_or("")) }));
     }
-    let (Some(to), Some(seen)) = (parse_startup(&message["to"]), parse_startup(&message["seen"])) else { return Err("This startup type is unknown.".into()) };
+    let (Some(to), Some(seen)) = (Setting::parse(what, &message["to"]), Setting::parse(what, &message["seen"])) else { return Err("This startup type is unknown.".into()) };
     if !*saved {
         world.list().and_then(|all| history::snapshot(folder, &all)).map_err(|e| format!("Nothing was changed, because the startup types could not be saved first. {e}"))?;
         *saved = true;
     }
-    let entry = Entry::new(id, &name, seen, to, message["undoes"].as_str().map(str::to_string))?;
+    let entry = Entry::new(id, &name, seen.clone(), to.clone(), message["undoes"].as_str().map(str::to_string))?;
     history::begin(folder, &entry).map_err(|e| format!("Nothing was changed, because the list of changes could not be saved. {e}"))?;
-    Ok(json!({ "do": what, "id": id, "sure": sure, "to": startup_json(to), "seen": startup_json(seen), "undoes": entry.undoes, "key": entry.key }))
+    Ok(json!({ "do": what, "id": id, "sure": sure, "to": to.to_json(), "seen": seen.to_json(), "undoes": entry.undoes, "key": entry.key }))
 }
 /// What the startup type is now, if that can be read.
-fn startup_now(world: &impl World, id: &str) -> Option<Startup> {
+fn startup_now(world: &impl World, id: &str) -> Option<Setting> {
     let s = world.list().ok()?.into_iter().find(|s| s.id == id)?;
-    Some(Startup { start: s.start?, delayed: s.delayed })
+    Some(Setting::Startup(Startup { start: s.start?, delayed: s.delayed }))
 }
 fn ended(folder: &std::path::Path, world: &impl World, command: &Value, outcome: Outcome) {
     let id = command["id"].as_str().unwrap_or("");
@@ -80,7 +79,7 @@ fn ended(folder: &std::path::Path, world: &impl World, command: &Value, outcome:
             Outcome::Answer(a) if a["kind"] == "done" => Some(true),
             Outcome::Answer(a) if a["kind"] != "failed" => Some(false),
             // A failure or a lost helper leaves it open what happened. Windows knows.
-            _ => startup_now(world, id).and_then(|now| if Some(now) == parse_startup(&command["to"]) { Some(true) } else if Some(now) == parse_startup(&command["seen"]) { Some(false) } else { None }),
+            _ => startup_now(world, id).and_then(|now| if Setting::parse("startup", &command["to"]).is_some_and(|s| s.same(&now)) { Some(true) } else if Setting::parse("startup", &command["seen"]).is_some_and(|s| s.same(&now)) { Some(false) } else { None }),
         };
         // If this line cannot be written, the entry stays in the list as uncertain. That is still true.
         if let Some(made) = made { let _ = history::finish(folder, key, made); }
@@ -146,7 +145,8 @@ mod tests {
         b.disable();
         let command = b.command();
         let e = &b.entries()[0];
-        assert_eq!((e.certain, e.old.start, e.new.start, e.name.as_str()), (false, Start::Manual, Start::Disabled, "Service a"));
+        let type_of = |start| Setting::Startup(Startup { start, delayed: false });
+        assert_eq!((e.certain, &e.old, &e.new, e.name.as_str()), (false, &type_of(Start::Manual), &type_of(Start::Disabled), "Service a"));
         assert_eq!(std::fs::read_dir(b.folder.join("snapshots")).unwrap().count(), 1);
         b.reply(&command, json!({ "kind": "done", "old": null, "exit": null }));
         assert_eq!(b.answer()["kind"], "done");

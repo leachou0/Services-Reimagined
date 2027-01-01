@@ -1,9 +1,13 @@
 //! The only code that changes services. It runs in the helper, which has admin rights, and never in the window.
 //! Every call opens the service with just the right it needs and closes it again.
-use crate::reader::{self, Handle, Start};
+use crate::accounts::{self, Grant};
+use crate::jobs::Secret;
+use crate::reader::{self, Handle, INTERACTIVE, Start};
+use crate::setting::{Kind, Login, Recovery, Setting, Startup, Step, kind_of};
 use std::time::{Duration, Instant};
+use windows::Win32::Security::SE_SHUTDOWN_NAME;
 use windows::Win32::System::Services::*;
-use windows::core::{BOOL, Error, HSTRING, PCWSTR};
+use windows::core::{BOOL, Error, HSTRING, PCWSTR, PWSTR, w};
 
 pub const INVALID: u32 = 87;
 pub const ALREADY_RUNNING: u32 = 1056;
@@ -16,23 +20,29 @@ pub const NO_REPLY: u32 = 1053;
 pub const OWN_NUMBER: u64 = 1 << 32;
 /// Our own, outside the numbers Windows uses: a running driver needs the service.
 pub const DRIVER_NEEDS_IT: u32 = 0x2000_0001;
+/// Our own: Windows makes this service for each user, so it cannot be changed here.
+pub const PER_USER: u32 = 0x2000_0002;
+/// Our own, added to Windows' number: the account or password could not be checked, so nothing was changed.
+pub const UNCHECKED: u32 = 0x2001_0000;
+pub const DOES_NOT_EXIST_ACCOUNT: u32 = 1057;
 
 #[derive(Clone, Debug)]
 pub struct Status { pub state: &'static str, pub exit: u64 }
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Startup { pub start: Start, pub delayed: bool }
 
 /// What can be done with services. Tests use made-up ones. Every error is Windows' error number.
 pub trait Control {
     fn status(&self, id: &str) -> Result<Status, u32>;
-    fn startup(&self, id: &str) -> Result<Startup, u32>;
+    fn per_user(&self, id: &str) -> Result<bool, u32>;
+    /// `kind`: one of the names that `Setting::kind` gives.
+    fn setting(&self, id: &str, kind: &str) -> Result<Setting, u32>;
     /// Running services that need this one, also indirectly, in the order they must stop.
     fn users(&self, id: &str) -> Result<Vec<String>, u32>;
     fn start(&self, id: &str, args: &[String]) -> Result<(), u32>;
     fn stop(&self, id: &str) -> Result<(), u32>;
     fn pause(&self, id: &str) -> Result<(), u32>;
     fn resume(&self, id: &str) -> Result<(), u32>;
-    fn set_startup(&self, id: &str, to: Startup) -> Result<(), u32>;
+    /// True if the account was given the right to log on as a service.
+    fn set(&self, id: &str, to: &Setting, password: Option<&Secret>) -> Result<bool, u32>;
     fn rest(&self, ms: u64);
     /// Milliseconds since some fixed moment.
     fn elapsed(&self) -> u64;
@@ -42,7 +52,7 @@ pub struct Windows(Instant);
 impl Windows {
     pub fn new() -> Self { Windows(Instant::now()) }
 }
-fn number(e: Error) -> u32 { (e.code().0 & 0xFFFF) as u32 }
+pub fn number(e: Error) -> u32 { (e.code().0 & 0xFFFF) as u32 }
 fn status_of(service: &Handle) -> Result<SERVICE_STATUS_PROCESS, u32> {
     let mut status = SERVICE_STATUS_PROCESS::default();
     let mut needed = 0;
@@ -67,6 +77,83 @@ fn set_type(service: &Handle, start: Start) -> Result<(), u32> {
     let none = PCWSTR::null();
     unsafe { ChangeServiceConfigW(service.0, ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE), kind, SERVICE_ERROR(SERVICE_NO_CHANGE), none, none, None, none, none, none, none) }.map_err(number)
 }
+fn read_startup(id: &str) -> Result<Startup, u32> {
+    let mut entry = reader::Service::default();
+    reader::config(&open(id, SERVICE_QUERY_CONFIG)?, &mut entry).map_err(number)?;
+    Ok(Startup { start: entry.start.ok_or(INVALID)?, delayed: entry.delayed })
+}
+fn set_startup(id: &str, to: Startup) -> Result<(), u32> {
+    let old = read_startup(id)?;
+    let service = open(id, SERVICE_CHANGE_CONFIG)?;
+    set_type(&service, to.start)?;
+    // Windows keeps an old delayed flag through other types, so Automatic always sets it, also to false.
+    if to.start == Start::Automatic {
+        let info = SERVICE_DELAYED_AUTO_START_INFO { fDelayedAutostart: BOOL::from(to.delayed) };
+        if let Err(e) = unsafe { ChangeServiceConfig2W(service.0, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, Some((&raw const info).cast())) } {
+            let _ = set_type(&service, old.start);
+            return Err(number(e));
+        }
+    }
+    Ok(())
+}
+fn read_login(id: &str) -> Result<Login, u32> {
+    let mut entry = reader::Service::default();
+    reader::config(&open(id, SERVICE_QUERY_CONFIG)?, &mut entry).map_err(number)?;
+    Ok(Login { account: entry.account, desktop: entry.desktop })
+}
+/// The password is tried before anything is changed. If a step fails, the account loses the right it was given here.
+fn set_login(id: &str, to: &Login, password: Option<&Secret>) -> Result<bool, u32> {
+    let old = read_login(id)?;
+    let service = open(id, SERVICE_CHANGE_CONFIG)?;
+    let kind = if old.desktop == to.desktop { SERVICE_NO_CHANGE } else { status_of(&service)?.dwServiceType.0 & SERVICE_WIN32.0 | if to.desktop { INTERACTIVE } else { 0 } };
+    let change = |account: &str, password: PCWSTR| {
+        let none = PCWSTR::null();
+        unsafe { ChangeServiceConfigW(service.0, ENUM_SERVICE_TYPE(kind), SERVICE_START_TYPE(SERVICE_NO_CHANGE), SERVICE_ERROR(SERVICE_NO_CHANGE), none, none, None, none, &HSTRING::from(account), password, none) }.map_err(number)
+    };
+    match kind_of(&to.account) {
+        // Windows wants an empty password for these, and none at all for the next two.
+        Kind::System => change("LocalSystem", w!("")).map(|()| false),
+        Kind::BuiltIn => change(&to.account, w!("")).map(|()| false),
+        Kind::Virtual => change(&to.account, PCWSTR::null()).map(|()| false),
+        Kind::Managed => { let grant = Grant::new(&to.account)?; change(&accounts::full(&to.account), PCWSTR::null())?; Ok(grant.keep()) }
+        Kind::Normal => {
+            let password = &password.ok_or(INVALID)?.0;
+            // The sign-in is the one a service does, so the account needs the right first.
+            let grant = Grant::new(&to.account)?;
+            accounts::check_password(&to.account, password)?;
+            change(&accounts::full(&to.account), PCWSTR(HSTRING::from(password).as_ptr()))?;
+            Ok(grant.keep())
+        }
+    }
+}
+fn read_recovery(id: &str) -> Result<Recovery, u32> { reader::recovery(&open(id, SERVICE_QUERY_CONFIG)?, id).ok_or(INVALID) }
+/// What Windows is given: at least three steps, like its own app, by repeating the last.
+fn full_steps(steps: &[(Step, u32)]) -> Vec<SC_ACTION> {
+    let last = steps.last().copied();
+    let more = last.into_iter().cycle().take(3usize.saturating_sub(steps.len()));
+    steps.iter().copied().chain(more).map(|(step, ms)| SC_ACTION { Type: SC_ACTION_TYPE(step.number()), Delay: ms }).collect()
+}
+fn set_recovery(id: &str, to: &Recovery) -> Result<(), u32> {
+    let old = read_recovery(id)?;
+    // Windows asks for the right to start it if a step does that.
+    let rights = if to.has(Step::Restart) || to.has(Step::OwnRestart) { SERVICE_START } else { 0 };
+    let service = open(id, SERVICE_CHANGE_CONFIG | rights)?;
+    let flag = |on: bool| {
+        let info = SERVICE_FAILURE_ACTIONS_FLAG { fFailureActionsOnNonCrashFailures: BOOL::from(on) };
+        unsafe { ChangeServiceConfig2W(service.0, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, Some((&raw const info).cast())) }.map_err(number)
+    };
+    // The flag goes first, because it is the easier one to put back.
+    if to.on_errors != old.on_errors { flag(to.on_errors)?; }
+    let (mut steps, program, message) = (full_steps(&to.steps), HSTRING::from(&to.program), HSTRING::from(&to.message));
+    let count = steps.len() as u32;
+    // With no steps this must still point somewhere. Otherwise Windows keeps the old ones.
+    if steps.is_empty() { steps.push(SC_ACTION::default()); }
+    let text = |changed: bool, text: &HSTRING| PWSTR(if changed { text.as_ptr().cast_mut() } else { std::ptr::null_mut() });
+    let info = SERVICE_FAILURE_ACTIONSW { dwResetPeriod: to.reset, lpRebootMsg: text(to.message != old.message, &message), lpCommand: text(to.program != old.program, &program), cActions: count, lpsaActions: steps.as_mut_ptr() };
+    let write = || unsafe { ChangeServiceConfig2W(service.0, SERVICE_CONFIG_FAILURE_ACTIONS, Some((&raw const info).cast())) };
+    let written = if to.has(Step::Reboot) { crate::pipe::with_privilege(SE_SHUTDOWN_NAME, write) } else { write() };
+    written.map_err(|e| { if to.on_errors != old.on_errors { let _ = flag(old.on_errors); } number(e) })
+}
 fn user_names(rows: impl Iterator<Item = (ENUM_SERVICE_TYPE, String)>) -> Result<Vec<String>, u32> {
     rows.map(|(kind, name)| if kind.0 & SERVICE_WIN32.0 == 0 { Err(DRIVER_NEEDS_IT) } else { Ok(name) }).collect()
 }
@@ -77,10 +164,14 @@ impl Control for Windows {
         let exit = if s.dwWin32ExitCode == 1066 { s.dwServiceSpecificExitCode as u64 | OWN_NUMBER } else { s.dwWin32ExitCode as u64 };
         Ok(Status { state: reader::state_name(s.dwCurrentState), exit })
     }
-    fn startup(&self, id: &str) -> Result<Startup, u32> {
-        let mut entry = reader::Service::default();
-        reader::config(&open(id, SERVICE_QUERY_CONFIG)?, &mut entry).map_err(number)?;
-        Ok(Startup { start: entry.start.ok_or(INVALID)?, delayed: entry.delayed })
+    // 0x40 is the template, 0x80 the copy made for one user.
+    fn per_user(&self, id: &str) -> Result<bool, u32> { Ok(status_of(&open(id, SERVICE_QUERY_STATUS)?)?.dwServiceType.0 & 0xC0 != 0) }
+    fn setting(&self, id: &str, kind: &str) -> Result<Setting, u32> {
+        match kind {
+            "startup" => read_startup(id).map(Setting::Startup),
+            "account" => read_login(id).map(Setting::Login),
+            _ => read_recovery(id).map(Setting::Recovery),
+        }
     }
     fn users(&self, id: &str) -> Result<Vec<String>, u32> {
         let service = open(id, SERVICE_ENUMERATE_DEPENDENTS)?;
@@ -100,19 +191,12 @@ impl Control for Windows {
     fn stop(&self, id: &str) -> Result<(), u32> { control(id, SERVICE_STOP, SERVICE_CONTROL_STOP) }
     fn pause(&self, id: &str) -> Result<(), u32> { control(id, SERVICE_PAUSE_CONTINUE, SERVICE_CONTROL_PAUSE) }
     fn resume(&self, id: &str) -> Result<(), u32> { control(id, SERVICE_PAUSE_CONTINUE, SERVICE_CONTROL_CONTINUE) }
-    fn set_startup(&self, id: &str, to: Startup) -> Result<(), u32> {
-        let old = self.startup(id)?;
-        let service = open(id, SERVICE_CHANGE_CONFIG)?;
-        set_type(&service, to.start)?;
-        // Windows keeps an old delayed flag through other types, so Automatic always sets it, also to false.
-        if to.start == Start::Automatic {
-            let info = SERVICE_DELAYED_AUTO_START_INFO { fDelayedAutostart: BOOL::from(to.delayed) };
-            if let Err(e) = unsafe { ChangeServiceConfig2W(service.0, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, Some((&raw const info).cast())) } {
-                let _ = set_type(&service, old.start);
-                return Err(number(e));
-            }
+    fn set(&self, id: &str, to: &Setting, password: Option<&Secret>) -> Result<bool, u32> {
+        match to {
+            Setting::Startup(s) => set_startup(id, *s).map(|()| false),
+            Setting::Login(l) => set_login(id, l, password),
+            Setting::Recovery(r) => set_recovery(id, r).map(|()| false),
         }
-        Ok(())
     }
     fn rest(&self, ms: u64) { std::thread::sleep(Duration::from_millis(ms)); }
     fn elapsed(&self) -> u64 { self.0.elapsed().as_millis() as u64 }
@@ -125,7 +209,7 @@ pub mod fake {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    pub struct One { pub state: &'static str, pub exit: u64, pub startup: Startup, pub stop_ms: u64, pub start_ms: u64, pub stop_error: u32, pub pause_error: u32, pub start_error: u32, pub ends: Option<u64>, due: Option<(u64, &'static str)> }
+    pub struct One { pub state: &'static str, pub exit: u64, pub startup: Startup, pub login: Login, pub recovery: Recovery, pub per_user: bool, pub stop_ms: u64, pub start_ms: u64, pub stop_error: u32, pub pause_error: u32, pub start_error: u32, pub ends: Option<u64>, due: Option<(u64, &'static str)> }
     #[derive(Default)]
     pub struct Inside { pub all: HashMap<String, One>, pub users: HashMap<String, Vec<String>>, pub users_error: u32, pub calls: Vec<String>, clock: u64 }
     /// `pace` is how many real milliseconds a made-up second takes.
@@ -134,7 +218,7 @@ pub mod fake {
     impl Fake {
         /// All of them running and Manual.
         pub fn new(ids: &[&str]) -> Fake {
-            let one = || One { state: "Running", exit: 0, startup: Startup { start: Start::Manual, delayed: false }, stop_ms: 500, start_ms: 500, stop_error: 0, pause_error: 0, start_error: 0, ends: None, due: None };
+            let one = || One { state: "Running", exit: 0, startup: Startup { start: Start::Manual, delayed: false }, login: Login { account: "LocalSystem".into(), desktop: false }, recovery: Recovery::default(), per_user: false, stop_ms: 500, start_ms: 500, stop_error: 0, pause_error: 0, start_error: 0, ends: None, due: None };
             Fake { inside: Mutex::new(Inside { all: ids.iter().map(|id| (id.to_string(), one())).collect(), ..Default::default() }), pace: 0 }
         }
         pub fn users(self, id: &str, users: &[&str]) -> Fake { self.inside.lock().unwrap().users.insert(id.into(), users.iter().map(|u| u.to_string()).collect()); self }
@@ -157,7 +241,10 @@ pub mod fake {
             if let Some((at, state)) = one.due && clock >= at { one.state = state; one.due = None; }
             Ok(Status { state: one.state, exit: one.exit })
         }
-        fn startup(&self, id: &str) -> Result<Startup, u32> { self.inside.lock().unwrap().all.get(id).map(|o| o.startup).ok_or(DOES_NOT_EXIST) }
+        fn per_user(&self, id: &str) -> Result<bool, u32> { self.inside.lock().unwrap().all.get(id).map(|o| o.per_user).ok_or(DOES_NOT_EXIST) }
+        fn setting(&self, id: &str, kind: &str) -> Result<Setting, u32> {
+            self.inside.lock().unwrap().all.get(id).map(|o| match kind { "startup" => Setting::Startup(o.startup), "account" => Setting::Login(o.login.clone()), _ => Setting::Recovery(o.recovery.clone()) }).ok_or(DOES_NOT_EXIST)
+        }
         fn users(&self, id: &str) -> Result<Vec<String>, u32> {
             let i = self.inside.lock().unwrap();
             if i.users_error != 0 { return Err(i.users_error); }
@@ -174,7 +261,11 @@ pub mod fake {
         fn stop(&self, id: &str) -> Result<(), u32> { self.go(format!("stop {id}"), id, |o| o.stop_error, |o, now| { o.state = "Stopping"; o.due = Some((now + o.stop_ms, "Stopped")); }) }
         fn pause(&self, id: &str) -> Result<(), u32> { self.go(format!("pause {id}"), id, |o| o.pause_error, |o, _| o.state = "Paused") }
         fn resume(&self, id: &str) -> Result<(), u32> { self.go(format!("resume {id}"), id, |o| o.pause_error, |o, _| o.state = "Running") }
-        fn set_startup(&self, id: &str, to: Startup) -> Result<(), u32> { self.go(format!("set {id} {:?} {}", to.start, to.delayed), id, |_| 0, |o, _| o.startup = to) }
+        fn set(&self, id: &str, to: &Setting, _: Option<&Secret>) -> Result<bool, u32> {
+            let call = match to { Setting::Startup(s) => format!("set {id} {:?} {}", s.start, s.delayed), Setting::Login(l) => format!("account {id} {} {}", l.account, l.desktop), Setting::Recovery(_) => format!("recovery {id}") };
+            self.go(call, id, |_| 0, |o, _| match to { Setting::Startup(s) => o.startup = *s, Setting::Login(l) => o.login = l.clone(), Setting::Recovery(r) => o.recovery = r.clone() })?;
+            Ok(matches!(to, Setting::Login(l) if kind_of(&l.account) == Kind::Normal))
+        }
         fn rest(&self, ms: u64) {
             self.inside.lock().unwrap().clock += ms;
             std::thread::sleep(Duration::from_micros(ms * self.pace));
@@ -186,6 +277,13 @@ pub mod fake {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn short_lists_of_steps_repeat_the_last() {
+        let given = |steps: &[(Step, u32)]| full_steps(steps).iter().map(|a| (a.Type.0, a.Delay)).collect::<Vec<_>>();
+        assert_eq!(given(&[(Step::Restart, 1500), (Step::Nothing, 0)]), [(1, 1500), (0, 0), (0, 0)]);
+        assert_eq!(given(&[(Step::Program, 1); 4]).len(), 4);
+        assert!(given(&[]).is_empty());
+    }
     #[test]
     fn a_driver_that_needs_the_service_is_noticed_before_anything_stops() {
         let row = |kind, name: &str| (kind, name.to_string());
@@ -206,13 +304,14 @@ mod real {
     fn ours(id: &str) -> &str { assert!(id.starts_with("SvcAppTest"), "not a test service: {id}"); id }
     impl Control for Only {
         fn status(&self, id: &str) -> Result<Status, u32> { self.0.status(ours(id)) }
-        fn startup(&self, id: &str) -> Result<Startup, u32> { self.0.startup(ours(id)) }
+        fn per_user(&self, id: &str) -> Result<bool, u32> { self.0.per_user(ours(id)) }
+        fn setting(&self, id: &str, kind: &str) -> Result<Setting, u32> { self.0.setting(ours(id), kind) }
         fn users(&self, id: &str) -> Result<Vec<String>, u32> { self.0.users(ours(id)) }
         fn start(&self, id: &str, args: &[String]) -> Result<(), u32> { self.0.start(ours(id), args) }
         fn stop(&self, id: &str) -> Result<(), u32> { self.0.stop(ours(id)) }
         fn pause(&self, id: &str) -> Result<(), u32> { self.0.pause(ours(id)) }
         fn resume(&self, id: &str) -> Result<(), u32> { self.0.resume(ours(id)) }
-        fn set_startup(&self, id: &str, to: Startup) -> Result<(), u32> { self.0.set_startup(ours(id), to) }
+        fn set(&self, id: &str, to: &Setting, password: Option<&Secret>) -> Result<bool, u32> { self.0.set(ours(id), to, password) }
         fn rest(&self, ms: u64) { self.0.rest(ms) }
         fn elapsed(&self) -> u64 { self.0.elapsed() }
     }
@@ -220,7 +319,7 @@ mod real {
     fn go(id: &str, act: Act) -> Answer { run(&only(), &Command { id: id.into(), act, sure: false }, &|| {}) }
     fn state(id: &str) -> &'static str { only().status(id).unwrap().state }
     fn args(a: &[&str]) -> Act { Act::Start { args: a.iter().map(|a| a.to_string()).collect() } }
-    const DONE: Answer = Answer::Done { old: None, exit: None };
+    const DONE: Answer = Answer::Done { old: None, exit: None, granted: false };
 
     #[test]
     fn other_services_are_refused() { assert!(std::panic::catch_unwind(|| only().stop("Spooler")).is_err()); }
@@ -266,7 +365,7 @@ mod real {
     #[test]
     #[ignore = "needs tools\\dummy.ps1"]
     fn endings() {
-        assert_eq!(go("SvcAppTestEnds", args(&[])), Answer::Done { old: None, exit: Some(0) });
+        assert_eq!(go("SvcAppTestEnds", args(&[])), Answer::Done { old: None, exit: Some(0), granted: false });
         let failed = |code| Answer::Failed { code, at: "SvcAppTestEnds".into(), still_stopped: vec![] };
         assert_eq!(go("SvcAppTestEnds", args(&["7"])), failed(7));
         assert_eq!(go("SvcAppTestEnds", args(&["own"])), failed(7 | OWN_NUMBER));
@@ -277,16 +376,18 @@ mod real {
         let id = "SvcAppTest";
         let type_of = |start, delayed| Startup { start, delayed };
         let all = [type_of(Start::Automatic, true), type_of(Start::Disabled, false), type_of(Start::Automatic, false), type_of(Start::Manual, false)];
-        let mut now = only().startup(id).unwrap();
+        let read = || match only().setting(id, "startup").unwrap() { Setting::Startup(s) => s, other => panic!("{other:?}") };
+        let change = |to, seen| Act::Change { to: Setting::Startup(to), seen: Setting::Startup(seen), password: None };
+        let mut now = read();
         assert_eq!(now, type_of(Start::Manual, false));
         for to in all {
-            assert_eq!(go(id, Act::Startup { to, seen: now }), Answer::Done { old: Some(now), exit: None });
-            let read = only().startup(id).unwrap();
+            assert_eq!(go(id, change(to, now)), Answer::Done { old: Some(Setting::Startup(now)), exit: None, granted: false });
+            let read = read();
             assert_eq!((read.start, read.delayed && read.start == Start::Automatic), (to.start, to.delayed));
             if to.start == Start::Disabled { assert_eq!(go(id, args(&[])), Answer::Failed { code: DISABLED as u64, at: id.into(), still_stopped: vec![] }); }
             now = to;
         }
-        assert_eq!(go(id, Act::Startup { to: all[0], seen: all[1] }), Answer::ChangedMeanwhile(now));
+        assert_eq!(go(id, change(all[0], all[1])), Answer::ChangedMeanwhile(Setting::Startup(now)));
         assert_eq!(only().status("SvcAppTestNone").unwrap_err(), DOES_NOT_EXIST);
     }
 }
