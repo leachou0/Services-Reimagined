@@ -41,7 +41,7 @@
 
 ## Download
 
-There is no release yet. The first one is on its way. Until then you can [build it yourself](#build).
+There is no release yet. The first one is on its way.
 
 Made for 64-bit Windows 10 and 11, and tested on Windows 11. It needs the Microsoft WebView2 Runtime, which Windows 11 includes.
 
@@ -138,18 +138,6 @@ Open **Settings** at the bottom left to pick a theme and an accent color.
 
 The settings of per-user services, such as `CDPUserSvc_1a2b3`, are shown but cannot be changed here.
 
-## Build
-
-Needs Rust (MSVC) and, for the JavaScript tests, Node.
-
-```powershell
-tools\build.ps1          # target\ServicesReimagined.exe
-tools\build.ps1 -Test    # all tests
-tools\compare.ps1        # compares the list with Windows' own, with -Signatures also the signatures
-tools\measure.ps1        # times 10 starts
-tools\dummy.ps1          # tests against real services that it installs and removes; asks for admin
-node tools\pictures.mjs  # makes the pictures on this page, with made-up services
-```
 
 ## License
 
