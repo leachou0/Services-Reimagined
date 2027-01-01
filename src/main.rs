@@ -11,6 +11,7 @@ mod measure;
 mod page;
 mod pipe;
 mod reader;
+mod setting;
 mod shell;
 mod watch;
 

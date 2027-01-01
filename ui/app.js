@@ -164,15 +164,16 @@ function choose(s, reveal) {
   drawDetails(true);
   drawActions();
 }
+const STEPS = ['Do nothing', 'Restart the service', 'Restart the computer', 'Run a program', 'Restart the service in its own process'];
 function recoverySteps(recovery) {
   if (!recovery) return [['Steps', 'Could not be read']];
-  const { actions, reset } = recovery;
+  const { steps, reset } = recovery;
   const step = (i) => {
-    const [what, delay] = actions[Math.min(i, actions.length - 1)] ?? ['Do nothing', 0];
-    return what === 'Do nothing' ? what : delay ? `${what} after ${wait(delay)}` : what;
+    const [number, delay] = steps[Math.min(i, steps.length - 1)] ?? [0, 0], what = STEPS[number];
+    return !number ? what : delay ? `${what} after ${wait(delay)}` : what;
   };
   const days = Math.round(reset / 86400);
-  return [['First', step(0)], ['Second', step(1)], ['After that', step(2)], ['Start over', !actions.length || reset === 0xffffffff || !reset ? '' : reset < 86400 ? `After ${wait(reset * 1000)} without a failure` : `After ${days} day${days === 1 ? '' : 's'} without a failure`]];
+  return [['First', step(0)], ['Second', step(1)], ['After that', step(2)], ['Start over', !steps.length || reset === 0xffffffff || !reset ? '' : reset < 86400 ? `After ${wait(reset * 1000)} without a failure` : `After ${days} day${days === 1 ? '' : 's'} without a failure`]];
 }
 function drawDetails(top) {
   const s = chosen, box = $('details');

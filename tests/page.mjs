@@ -15,7 +15,7 @@ if (!exe) { console.log('page checks skipped: Edge is not installed'); process.e
 // ---- The page, put together as src/page.rs does ----
 const S = (id, more) => ({ id, name: id, state: 'Stopped', pid: 0, start: 'Manual', delayed: false, path: `C:\\${id}.exe`, account: 'LocalSystem', needs: [], problem: null, can_stop: false, can_pause: false, per_user: false, ...more });
 const on = { state: 'Running', pid: 5, can_stop: true };
-const D = (more) => ({ about: 'Does things.', file: '', maker: 'Acme', triggers: 0, recovery: { reset: 0, actions: [] }, ...more });
+const D = (more) => ({ about: 'Does things.', file: '', maker: 'Acme', triggers: 0, recovery: { reset: 0, steps: [], program: '', message: '', on_errors: false }, ...more });
 const LIST = [S('Base', on), S('User', { ...on, needs: ['Base'] }), S('Far', { ...on, needs: ['User'] }), S('Idle'), S('Off', { start: 'Disabled' }), S('Nerve', on), S('Mine', { per_user: true }), S('Evil', { ...on, name: '</script><img src=x onerror=alert(1)>' })];
 const html = (list) => {
   const parts = { STYLE: ui('base.css') + ui('app.css'), THEME: ui('theme.js'), APP: ui('model.js') + ui('actions.js') + ui('app.js'), VERSION: '9.8.7', GUARD: JSON.stringify({ nerve: 'The network may stop working.' }), LIST: JSON.stringify(list).replaceAll('<', '\\u003c') };

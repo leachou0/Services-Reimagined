@@ -1,4 +1,5 @@
 //! Reads Windows services. Every handle is opened with query rights only, so nothing here can change one.
+use crate::setting::{Recovery, Setting, Step};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -8,6 +9,9 @@ use windows::Win32::Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersio
 use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_MULTI_SZ, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::System::Services::*;
 use windows::core::{HSTRING, PCWSTR, PWSTR};
+
+/// In a service's type: it may show windows on the desktop.
+pub const INTERACTIVE: u32 = 0x100;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Start { Automatic, Manual, Disabled }
@@ -26,6 +30,8 @@ pub struct Service {
     pub delayed: bool,
     pub path: String,
     pub account: String,
+    /// May show windows on the desktop, if Windows is set up for it.
+    pub desktop: bool,
     pub needs: Vec<String>,
     /// Why Windows could not describe this service.
     pub problem: Option<String>,
@@ -33,17 +39,11 @@ pub struct Service {
 impl Service {
     pub fn to_json(&self) -> Value {
         json!({ "id": self.id, "name": self.name, "state": self.state, "pid": self.pid, "start": self.start.map(|s| format!("{s:?}")), "delayed": self.delayed,
-            "path": self.path, "account": self.account, "needs": self.needs, "problem": self.problem,
+            "path": self.path, "account": self.account, "desktop": self.desktop, "needs": self.needs, "problem": self.problem,
             "can_stop": self.can_stop, "can_pause": self.can_pause, "per_user": self.per_user })
     }
 }
-#[derive(Clone, Debug, Default)]
-pub struct Recovery {
-    /// Seconds without a failure after which counting starts again.
-    pub reset: u32,
-    /// What to do, and after how many milliseconds.
-    pub actions: Vec<(&'static str, u32)>,
-}
+
 #[derive(Clone, Debug, Default)]
 pub struct Detail {
     /// None if it could not be read, empty if there is none.
@@ -57,7 +57,7 @@ pub struct Detail {
 impl Detail {
     pub fn to_json(&self) -> Value {
         json!({ "about": self.about, "file": self.file, "maker": self.maker, "triggers": self.triggers,
-            "recovery": self.recovery.as_ref().map(|r| json!({ "reset": r.reset, "actions": r.actions })) })
+            "recovery": self.recovery.clone().map(|r| Setting::Recovery(r).to_json()) })
     }
 }
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -140,6 +140,7 @@ pub fn config(service: &Handle, entry: &mut Service) -> windows::core::Result<()
     entry.start = start_from(c.dwStartType.0);
     entry.path = text(c.lpBinaryPathName);
     entry.account = text(c.lpServiceStartName);
+    entry.desktop = c.dwServiceType.0 & INTERACTIVE != 0;
     entry.needs = texts(c.lpDependencies);
     if entry.start == Some(Start::Automatic) {
         entry.delayed = extra(service, SERVICE_CONFIG_DELAYED_AUTO_START_INFO, |d: &SERVICE_DELAYED_AUTO_START_INFO| d.fDelayedAutostart.as_bool()).unwrap_or(false);
@@ -202,22 +203,33 @@ fn registry_recovery(key: &HSTRING) -> Option<Recovery> {
     registry_number(key, "Type")?; // the service is there and readable
     let mut buffer = vec![0u8; 4096];
     let mut size = buffer.len() as u32;
-    match unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key, &HSTRING::from("FailureActions"), RRF_RT_REG_BINARY, None, Some(buffer.as_mut_ptr().cast()), Some(&mut size)) } {
-        ERROR_SUCCESS => recovery_from(&buffer[..size as usize]),
-        ERROR_FILE_NOT_FOUND => Some(Recovery::default()),
-        _ => None,
-    }
+    let steps = match unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, key, &HSTRING::from("FailureActions"), RRF_RT_REG_BINARY, None, Some(buffer.as_mut_ptr().cast()), Some(&mut size)) } {
+        ERROR_SUCCESS => recovery_from(&buffer[..size as usize])?,
+        ERROR_FILE_NOT_FOUND => Recovery::default(),
+        _ => return None,
+    };
+    let text = |value| registry_text(key, value).unwrap_or_default();
+    Some(Recovery { program: text("FailureCommand"), message: text("RebootMessage"), on_errors: registry_number(key, "FailureActionsOnNonCrashFailures").is_some_and(|n| n != 0), ..steps })
+}
+/// The complete recovery settings. None if any part cannot be read, so that a gap never looks like a setting.
+pub fn recovery(service: &Handle, id: &str) -> Option<Recovery> {
+    let on_errors = extra(service, SERVICE_CONFIG_FAILURE_ACTIONS_FLAG, |f: &SERVICE_FAILURE_ACTIONS_FLAG| f.fFailureActionsOnNonCrashFailures.as_bool())?;
+    let mut out = extra(service, SERVICE_CONFIG_FAILURE_ACTIONS, |f: &SERVICE_FAILURE_ACTIONSW| {
+        let steps = if f.lpsaActions.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(f.lpsaActions, f.cActions as usize) } };
+        let steps = steps.iter().map(|a| Some((Step::from_number(a.Type.0.into())?, a.Delay))).collect::<Option<_>>()?;
+        Some(Recovery { reset: f.dwResetPeriod, steps, program: text(f.lpCommand), message: text(f.lpRebootMsg), on_errors })
+    })??;
+    // Windows may hand out a message in the person's language. The stored one is needed to put it back later.
+    if let Some(stored) = registry_text(&key(id), "RebootMessage") { out.message = stored; }
+    Some(out)
 }
 /// Windows stores reset time, two unused numbers, the number of steps, one more unused number, then type and delay of each step.
 fn recovery_from(data: &[u8]) -> Option<Recovery> {
     let word = |i: usize| data.get(i * 4..i * 4 + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
     let (reset, count) = (word(0)?, word(3)? as usize);
     if count > data.len() / 8 { return None; }
-    let actions = (0..count).map(|i| Some((action_name(word(5 + i * 2)? as i32), word(6 + i * 2)?))).collect::<Option<_>>()?;
-    Some(Recovery { reset, actions })
-}
-fn action_name(kind: i32) -> &'static str {
-    match kind { 0 => "Do nothing", 1 => "Restart the service", 2 => "Restart the computer", 3 => "Run a program", 4 => "Restart the service in its own process", _ => "Unknown action" }
+    let steps = (0..count).map(|i| Some((Step::from_number(word(5 + i * 2)?.into())?, word(6 + i * 2)?))).collect::<Option<_>>()?;
+    Some(Recovery { reset, steps, ..Default::default() })
 }
 /// Fills in what Windows refused to say. False if the registry does not know it either.
 fn config_from_registry(entry: &mut Service) -> bool {
@@ -226,6 +238,7 @@ fn config_from_registry(entry: &mut Service) -> bool {
     entry.path = registry_text(&key, "ImagePath").unwrap_or_default();
     entry.account = registry_text(&key, "ObjectName").unwrap_or_default();
     entry.needs = registry_texts(&key, "DependOnService");
+    entry.desktop = registry_number(&key, "Type").is_some_and(|t| t & INTERACTIVE != 0);
     entry.delayed = entry.start == Some(Start::Automatic) && registry_number(&key, "DelayedAutostart") == Some(1);
     entry.start.is_some()
 }
@@ -274,10 +287,7 @@ fn detail(manager: Option<&Handle>, s: &Service, makers: &mut HashMap<String, Op
     };
     out.about = extra(&service, SERVICE_CONFIG_DESCRIPTION, |d: &SERVICE_DESCRIPTIONW| text(d.lpDescription)).or_else(|| registry_about(&key));
     out.triggers = extra(&service, SERVICE_CONFIG_TRIGGER_INFO, |t: &SERVICE_TRIGGER_INFO| t.cTriggers).unwrap_or(0);
-    out.recovery = extra(&service, SERVICE_CONFIG_FAILURE_ACTIONS, |f: &SERVICE_FAILURE_ACTIONSW| {
-        let actions = if f.lpsaActions.is_null() { &[][..] } else { unsafe { std::slice::from_raw_parts(f.lpsaActions, f.cActions as usize) } };
-        Recovery { reset: f.dwResetPeriod, actions: actions.iter().map(|a| (action_name(a.Type.0), a.Delay)).collect() }
-    }).or_else(|| registry_recovery(&key));
+    out.recovery = recovery(&service, &s.id).or_else(|| registry_recovery(&key));
     out
 }
 /// Services inside svchost.exe live in a DLL of their own. That file says who made them.
@@ -349,18 +359,32 @@ mod tests {
     fn recovery_is_read_from_the_registry_form() {
         let words = |w: &[u32]| w.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<u8>>();
         let r = recovery_from(&words(&[86400, 0, 0, 3, 20, 1, 120000, 4, 300000, 0, 0])).unwrap();
-        assert_eq!((r.reset, r.actions), (86400, vec![("Restart the service", 120000), ("Restart the service in its own process", 300000), ("Do nothing", 0)]));
+        assert_eq!((r.reset, r.steps), (86400, vec![(Step::Restart, 120000), (Step::OwnRestart, 300000), (Step::Nothing, 0)]));
+        assert!(recovery_from(&words(&[86400, 0, 0, 1, 20, 77, 5])).is_none(), "an unknown step must not look like nothing");
         assert!(recovery_from(&words(&[86400, 0, 0, 9, 20, 1, 5])).is_none(), "says 9 steps but holds 1");
         assert!(recovery_from(&[1, 2, 3]).is_none());
     }
     #[test]
-    fn unknown_steps_are_not_called_nothing() { assert_eq!(action_name(77), "Unknown action"); }
+    fn both_ways_to_read_recovery_agree() {
+        let manager = manager().unwrap();
+        let (mut read, mut programs, mut flags) = (0, 0, 0);
+        // A per-user copy does not repeat in the registry what its template says. Those cannot be changed here anyway.
+        for s in list().unwrap().into_iter().filter(|s| !s.per_user) {
+            let Ok(service) = open(&manager, &s.id, SERVICE_QUERY_CONFIG) else { continue };
+            let (Some(a), Some(b)) = (recovery(&service, &s.id), registry_recovery(&key(&s.id))) else { continue };
+            assert_eq!(a, b, "{}", s.id);
+            read += 1;
+            programs += usize::from(!a.program.is_empty());
+            flags += usize::from(a.on_errors);
+        }
+        assert!(read > 50 && programs > 0 && flags > 0, "{read} {programs} {flags}");
+    }
     #[test]
     fn a_refused_service_is_described_from_the_registry() {
         // No handle stands for a refusal. This service exists on every Windows and has recovery steps.
         let d = detail(None, &Service { id: "RpcSs".into(), ..Default::default() }, &mut HashMap::new());
         assert!(d.about.is_some_and(|a| a.len() > 20 && !a.starts_with('@')));
-        assert!(d.recovery.is_some_and(|r| !r.actions.is_empty()));
+        assert!(d.recovery.is_some_and(|r| !r.steps.is_empty()));
         let d = detail(None, &Service { id: "no such service".into(), ..Default::default() }, &mut HashMap::new());
         assert!(d.about.is_none() && d.recovery.is_none(), "unknown must not look like empty");
     }
