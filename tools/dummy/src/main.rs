@@ -52,12 +52,13 @@ unsafe extern "system" fn service(count: u32, args: *mut PWSTR) {
     }
     let block = args.get(1).is_some_and(|a| a == "block");
     BLOCK.store(block as u32, SeqCst);
-    say(SERVICE_RUNNING, Duration::ZERO, 0, 0);
     if name.eq_ignore_ascii_case("SvcAppTestEnds") {
+        // Never says that it runs. A moment of that would be seen only sometimes.
         // 7: one of Windows' numbers. own: a number of its own, which Windows marks with 1066.
         let (exit, own) = match args.get(1).map(String::as_str) { Some("7") => (7, 0), Some("own") => (1066, 7), _ => (0, 0) };
         return say(SERVICE_STOPPED, Duration::ZERO, exit, own);
     }
+    say(SERVICE_RUNNING, Duration::ZERO, 0, 0);
     if args.get(1).is_some_and(|a| a == "crash") {
         // Ends without telling Windows, which is what Windows calls a failure.
         std::thread::sleep(Duration::from_secs(2));

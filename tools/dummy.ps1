@@ -42,17 +42,21 @@ function Get-TestUser {
     if ($u -and $u.Description -ne $about) { throw "a user named $user exists that this script did not make" }
     $u
 }
+# Windows makes a profile for the test user, and one for the service's own account, when the service runs as them.
+function Get-Profiles { @(Get-CimInstance Win32_UserProfile | Where-Object { $_.LocalPath -match "^C:\\Users\\$user(\..+)?$" -or $_.LocalPath -eq "$env:SystemRoot\ServiceProfiles\SvcAppTest" }) }
 function Remove-TestUser {
     $u = Get-TestUser
-    if (-not $u) { return }
-    # Windows makes a profile folder when a service runs as a user. It can stay loaded for a moment.
-    for ($i = 0; $i -lt 20; $i++) {
-        $its = Get-CimInstance Win32_UserProfile -Filter "SID='$($u.SID.Value)'"
-        if (-not $its) { break }
-        if (-not $its.Loaded) { try { $its | Remove-CimInstance } catch { "profile: $($_.Exception.Message)" } }
+    if ($u) { Remove-LocalUser -SID $u.SID }
+    # Windows may keep a profile loaded after the service has ended.
+    for ($i = 0; $i -lt 10; $i++) {
+        $its = Get-Profiles
+        if (-not $its) { return }
+        foreach ($p in $its) {
+            if ($p.Loaded) { foreach ($hive in "$($p.SID)_Classes", $p.SID) { $said = cmd /c "reg unload HKU\$hive 2>&1"; if ($i -eq 9) { "unloading ${hive}: $said" } } }
+            try { $p | Remove-CimInstance -ErrorAction Stop } catch { if ($i -eq 9) { "the profile $($p.LocalPath) stays: $($_.Exception.Message)" } }
+        }
         Start-Sleep 1
     }
-    Remove-LocalUser -SID $u.SID
 }
 function Add-TestUser {
     $bytes = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
@@ -89,7 +93,7 @@ function Install-Ours {
         if ($made.ReturnValue) { throw "$n could not be made: error $($made.ReturnValue)" }
     }
 }
-function Show-Left { "left: $(@(Get-Ours).Count) services, folder $(if (Test-Path $folder) { 'still there' } else { 'gone' }), $(@(Get-Process SvcAppTest -ErrorAction SilentlyContinue).Count) processes, $(@(Get-LocalUser $user -ErrorAction SilentlyContinue).Count) users, $(@(Get-ChildItem C:\Users -Filter "$user*" -Force).Count) profiles" }
+function Show-Left { "left: $(@(Get-Ours).Count) services, folder $(if (Test-Path $folder) { 'still there' } else { 'gone' }), $(@(Get-Process SvcAppTest -ErrorAction SilentlyContinue).Count) processes, $(@(Get-LocalUser $user -ErrorAction SilentlyContinue).Count) users, $((Get-Profiles).Count) profiles" }
 
 try {
     & {
@@ -99,7 +103,10 @@ try {
                 Remove-TestUser
                 try {
                     $env:SVCAPPTEST_PASSWORD = Add-TestUser # only this process and the tests see it
-                    cmd /c "`"$Tests`" --ignored --test-threads=1 --nocapture control::real:: 2>&1"; "tests ended with $LASTEXITCODE"
+                    # The slow service has nothing to do with the others, so its tests run at the same time.
+                    $slow = Start-Job { param($t) cmd /c "`"$t`" --ignored --test-threads=1 --nocapture control::real::a_slow control::real::a_service 2>&1"; "slow tests ended with $LASTEXITCODE" } -ArgumentList $Tests
+                    cmd /c "`"$Tests`" --ignored --test-threads=1 --nocapture control::real:: --skip a_slow --skip a_service 2>&1"; "tests ended with $LASTEXITCODE"
+                    Receive-Job $slow -Wait
                     cmd /c "`"$Tests`" --ignored --nocapture control::after:: 2>&1"; "taking the right back ended with $LASTEXITCODE"
                 } finally { $env:SVCAPPTEST_PASSWORD = $null; Remove-TestUser }
                 Show-Left

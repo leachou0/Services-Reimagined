@@ -370,7 +370,7 @@ mod real {
     /// Starts it, tells whose process it is, and stops it. By number, because names differ between languages.
     fn runs_as() -> String {
         assert_eq!(go(ID, args(&[])), DONE);
-        let ask = format!("(Invoke-CimMethod (Get-CimInstance Win32_Process -Filter 'ProcessId={}') GetOwnerSid).Sid", pid());
+        let ask = format!("(Invoke-CimMethod (Get-CimInstance Win32_Process -Filter 'ProcessId={}') -MethodName GetOwnerSid).Sid", pid());
         let owner = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &ask]).output().unwrap().stdout;
         assert_eq!(go(ID, Act::Stop { also: vec![] }), DONE);
         String::from_utf8_lossy(&owner).trim().into()
