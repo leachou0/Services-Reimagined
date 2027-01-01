@@ -106,6 +106,7 @@ function removeService(s) {
   all.splice(all.indexOf(s), 1);
   byId.delete(s.id.toLowerCase());
   edits.delete(s.id.toLowerCase());
+  if (setup?.s === s) { const { kind } = setup; setup = null; $(kind).close(); notify(`${s.name} was removed.`); }
   if (asking === s && onYes) { $('ask').close(); notify(`${s.name} was removed.`); }
   if (chosen === s) { gone = true; $('rows').removeAttribute('aria-activedescendant'); $('search').removeAttribute('aria-activedescendant'); }
 }
@@ -140,7 +141,6 @@ function count() {
 // ---- Details ----
 /** Values are text or a part of the page. */
 const facts = (pairs) => el('dl', {}, ...pairs.filter(([, v]) => v).flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', {}, v.nodeType ? v : String(v))]));
-const wait = (ms) => (ms < 60000 ? `${Math.round(ms / 1000)} s` : ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${Math.round(ms / 3600000)} h`);
 const none = (text) => el('p', { className: 'none', textContent: text });
 function links(names) {
   return names.map((name) => {
@@ -164,23 +164,19 @@ function choose(s, reveal) {
   drawDetails(true);
   drawActions();
 }
-const STEPS = ['Do nothing', 'Restart the service', 'Restart the computer', 'Run a program', 'Restart the service in its own process'];
 function recoverySteps(recovery) {
   if (!recovery) return [['Steps', 'Could not be read']];
-  const { steps, reset } = recovery;
-  const step = (i) => {
-    const [number, delay] = steps[Math.min(i, steps.length - 1)] ?? [0, 0], what = STEPS[number];
-    return !number ? what : delay ? `${what} after ${wait(delay)}` : what;
-  };
-  const days = Math.round(reset / 86400);
-  return [['First', step(0)], ['Second', step(1)], ['After that', step(2)], ['Start over', !steps.length || reset === 0xffffffff || !reset ? '' : reset < 86400 ? `After ${wait(reset * 1000)} without a failure` : `After ${days} day${days === 1 ? '' : 's'} without a failure`]];
+  const { steps, reset } = recovery, acts = steps.some(([step]) => step);
+  return [...Setup.steps(recovery).map((row) => [row.label.replace(' failure', ''), Setup.stepText(row)]),
+    ['Start over', !acts || reset === 0xffffffff || !reset ? '' : `After ${Setup.span(reset * 1000)} without a failure`],
+    ['Program', Setup.has(recovery, 3) && recovery.program], ['Also', acts && recovery.on_errors ? 'When it stops with an error' : '']];
 }
 function drawDetails(top) {
   const s = chosen, box = $('details');
   if (!s || gone) { box.replaceChildren(el('div', { className: 'blank' }, el('p', { textContent: gone ? 'This service was removed.' : 'Choose a service to see its details.' }))); return; }
   // Redrawing would drop the focus and any selected text. Leave the panel alone if nothing in it changed.
   const stops = Model.dependents(all, s.id).filter((id) => Model.live(find(id)));
-  const key = JSON.stringify([s.id, s.name, s.state, s.pid, s.start, s.delayed, s.path, s.account, s.needs, s.problem, s.about, s.file, s.maker, s.triggers, s.recovery, stops, s.needs.map((n) => Boolean(find(n))), detailed, edits.get(s.id.toLowerCase()), work.has(s.id.toLowerCase())]);
+  const key = JSON.stringify([s.id, s.name, s.state, s.pid, s.start, s.delayed, s.path, s.account, s.desktop, s.needs, s.problem, s.about, s.file, s.maker, s.triggers, s.recovery, stops, s.needs.map((n) => Boolean(find(n))), detailed, edits.get(s.id.toLowerCase()), work.has(s.id.toLowerCase())]);
   if (!top && box.key === key) return;
   box.key = key;
   const section = (title, ...content) => [el('h2', { textContent: title }), ...content];
@@ -191,8 +187,8 @@ function drawDetails(top) {
     el('p', { className: 'story', textContent: s.about || (!detailed ? '' : s.about === '' ? 'No description.' : 'The description could not be read.') }),
     ...(s.problem ? [el('p', { className: 'story', textContent: `Windows could not describe this service: ${s.problem}` })] : []),
     ...section('General', facts([['Startup', startupEditor(s)], ['PID', s.pid], ['Made by', detailed ? s.maker ?? 'Not stated' : ''], ['Command', s.path], ['File', s.file && !s.path.replaceAll('"', '').toLowerCase().startsWith(s.file.toLowerCase()) ? s.file : '']])),
-    ...section('Log on', facts([['Account', s.account || 'Not stated']])),
-    ...section('If it fails', ...(detailed ? [facts(recoverySteps(s.recovery))] : [])),
+    ...section('Log on', facts([['Account', s.account ? Setup.accountLabel(s.account) : 'Not stated'], ['Desktop', s.desktop && 'May show windows']]), changer('account', s, s.account)),
+    ...section('If it fails', ...(detailed ? [facts(recoverySteps(s.recovery)), changer('recovery', s, s.recovery)] : [])),
     ...section('Stopping it also stops', ...(stops.length ? links(stops) : [none('Nothing that is running.')])),
     ...section('Needs', ...(s.needs.length ? links(s.needs) : [none('No other service.')])),
   );
@@ -234,7 +230,7 @@ function onReload({ services, details, fully }) {
 
 // ---- Actions ----
 const ACTS = { start: 'Start', stop: 'Stop', restart: 'Restart', pause: 'Pause', resume: 'Resume' };
-const startLabel = ({ start, delayed }) => start + (delayed ? ' (delayed)' : '');
+const { startLabel } = Setup;
 const same = (a, b) => a.start === b.start && a.delayed === b.delayed;
 const startOf = (s) => ({ start: s.start, delayed: Boolean(s.delayed) });
 const isBusy = (s) => work.has(s.id.toLowerCase());
@@ -267,13 +263,16 @@ $('ask').onclose = () => {
 };
 // Holding Enter on a button opens a question and must not answer it too.
 $('ask').addEventListener('keydown', (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); });
+// A question that opened by itself would close together with the window below it.
+$('ask').addEventListener('keydown', (e) => { if (e.key === 'Escape') { e.preventDefault(); $('ask').close(); } });
 $('ask-no').onclick = () => $('ask').close();
 $('ask-yes').onclick = () => { const yes = onYes; $('ask').close(); asking = onYes = null; yes?.(); };
-function send(s, message) {
+/** `secret` goes to the app but is not remembered here. */
+function send(s, message, secret) {
   if (isBusy(s)) { notify('The last action is still running.'); return; }
   work.set(s.id.toLowerCase(), message);
   const { do: what, ...more } = message;
-  tell(what, more);
+  tell(what, { ...more, ...secret });
   fillRow(s); drawDetails(); drawActions();
 }
 /** Starts, stops and so on, after asking if something else is affected. */
@@ -315,6 +314,7 @@ function drawActions() {
     b.ariaDisabled = no ? 'true' : null;
     b.title = no || `${ACTS[b.dataset.act]} ${s.name}`;
   }
+  drawSetup();
 }
 for (const b of document.querySelectorAll('[data-act]')) b.onclick = () => { const s = target(); if (s) perform(b.dataset.act, s); else notify('Choose a service first.'); };
 function actionEntries(s) {
@@ -339,15 +339,190 @@ $('params-no').onclick = () => $('params').close();
 $('params-yes').onclick = () => { const s = $('params').service, words = $('words').value.trim(); $('params').close(); $('words').value = ''; if (find(s.id)) perform('start', find(s.id), words); else notify(`${s.name} was removed.`); };
 $('words').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('params-yes').click(); } };
 
+// ---- The windows for account and recovery ----
+/** The open one: { kind, s, seen, undo, rows }. What is typed lives in the window, so live updates do not touch it. */
+let setup = null;
+/** The button in the details that opens one, or why there is none. */
+function changer(kind, s, known) {
+  if (s.per_user) return none('Windows makes this service for each user, so this cannot be changed here.');
+  if (!known) return none('This could not be read, so it cannot be changed.');
+  const button = el('button', { id: `change-${kind}`, className: 'chip', textContent: 'Change…', onclick: () => (kind === 'account' ? openAccount(s) : openRecovery(s)) });
+  button.setAttribute('aria-label', `Change ${kind === 'account' ? 'the account' : 'what happens if it fails'}`);
+  return button;
+}
+function openSetup(kind, s, seen, undo) {
+  setup = { kind, s, seen, undo };
+  $(`${kind}-title`).textContent = kind === 'account' ? `Account of ${s.name}` : `If ${s.name} fails`;
+  say('');
+  $(kind).showModal();
+}
+const say = (text) => { $(`${setup.kind}-why`).textContent = text; };
+const forget = () => { $('password').value = $('password2').value = ''; };
+for (const kind of ['account', 'recovery']) {
+  // Arrives a moment late, when the window may be open again.
+  $(kind).addEventListener('close', () => { if ($(kind).open) return; forget(); if (setup?.kind === kind) setup = null; });
+  for (const id of ['no', 'close']) $(`${kind}-${id}`).onclick = () => $(kind).close();
+  $(kind).addEventListener('input', () => { say(''); drawSetup(); });
+  $(kind).addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input.field')) { e.preventDefault(); if (!e.repeat) $(`${kind}-yes`).click(); } });
+}
+/** Shows which fields matter and whether there is something to apply. */
+function drawSetup() {
+  if (!setup) return;
+  const busy = isBusy(setup.s), yes = $(`${setup.kind}-yes`);
+  let changed;
+  if (setup.kind === 'account') {
+    const { to, other, secret } = accountForm();
+    $('other').hidden = !other;
+    $('passwords').hidden = !secret;
+    $('desktop-row').hidden = chosenWho() !== 'system';
+    changed = !Setup.sameAccount(to.account, setup.seen.account) || (other && !to.account) || to.desktop !== setup.seen.desktop || (secret && Boolean($('password').value || $('password2').value));
+  } else {
+    for (const row of setup.rows) row.time.hidden = !row.step;
+    $('program-row').hidden = !setup.rows.some((r) => r.step === 3);
+    $('message-row').hidden = !setup.rows.some((r) => r.step === 2);
+    $('reset-amount').hidden = $('reset-unit').value === 'never';
+    const { to, why } = recoveryForm();
+    changed = Boolean(why) || Setup.describe('recovery', setup.seen, to) !== '';
+  }
+  yes.disabled = busy || !changed;
+  yes.textContent = busy ? 'Working…' : 'Apply';
+}
+
+const loginOf = (s) => ({ account: s.account, desktop: Boolean(s.desktop) });
+const chosenWho = () => document.querySelector('#account input[name=who]:checked').value;
+const fixedAccounts = (s) => ({ system: 'LocalSystem', local: 'NT AUTHORITY\\LocalService', network: 'NT AUTHORITY\\NetworkService', own: `NT SERVICE\\${s.id}` });
+/** `undo`: { to, seen, key } of the change to take back. */
+function openAccount(s, undo) {
+  const at = undo?.to ?? loginOf(s);
+  openSetup('account', s, undo?.seen ?? loginOf(s), undo);
+  const who = Object.entries(fixedAccounts(s)).find(([, account]) => Setup.sameAccount(account, at.account))?.[0] ?? 'other';
+  const radio = document.querySelector(`#account input[value=${who}]`);
+  radio.checked = true;
+  $('own-name').textContent = fixedAccounts(s).own;
+  $('account-name').value = who === 'other' ? at.account : '';
+  $('desktop').checked = at.desktop;
+  forget(); drawSetup();
+  tell('accounts');
+  (undo ? $('password') : radio).focus({ focusVisible: false });
+}
+function onAccounts(names) { $('users').replaceChildren(...names.map((value) => el('option', { value }))); }
+function accountForm() {
+  const who = chosenWho(), other = who === 'other', typed = other ? $('account-name').value.trim() : fixedAccounts(setup.s)[who];
+  // Written as it is stored, if it is the same one.
+  const account = typed && Setup.sameAccount(typed, setup.seen.account) ? setup.seen.account : typed;
+  return { to: { account, desktop: who === 'system' && $('desktop').checked }, other, secret: other && (!typed || Setup.accountKind(typed) === 'normal') };
+}
+$('account-yes').onclick = () => {
+  const { s, seen, undo } = setup, { to, secret } = accountForm();
+  if (!to.account) { say('Type the name of an account.'); $('account-name').focus(); return; }
+  if (secret && $('password').value !== $('password2').value) { say('The passwords are not the same.'); $('password2').focus(); return; }
+  const back = undo && Setup.sameAccount(to.account, undo.to.account) ? { undoes: undo.key } : {};
+  const q = Setup.accountQuestion({ ...s, ...seen }, to, { guard: GUARD, undo: Boolean(back.undoes) });
+  ask(s, q, () => {
+    const typed = secret ? { password: $('password').value } : undefined;
+    forget(); say('');
+    send(s, { do: 'account', id: s.id, to, seen, ...back, sure: q.strong }, typed);
+  });
+};
+
+const RESET_UNITS = { s: 'seconds', min: 'minutes', h: 'hours', d: 'days', never: 'never' };
+function openRecovery(s) {
+  openSetup('recovery', s, s.recovery);
+  const r = s.recovery, own = Setup.has(r, 4), { amount, unit } = Setup.period(r.reset);
+  setup.rows = Setup.steps(r).map(({ label, step, ms }) => {
+    const row = { label, step, ms, ...Setup.delay(ms) };
+    const amount = el('input', { className: 'field', type: 'text', inputMode: 'decimal', maxLength: 12, value: row.amount, oninput: () => { row.amount = amount.value; } });
+    const unit = el('select', { className: 'field', oninput: () => { row.unit = unit.value; } }, el('option', { value: 's', textContent: 'seconds' }), el('option', { value: 'min', textContent: 'minutes' }));
+    unit.value = row.unit;
+    const what = el('select', { className: 'field', oninput: () => {
+      // A new step starts after a minute, as in Windows' own app.
+      if (!row.step && !row.ms) { row.amount = amount.value = 1; row.unit = unit.value = 'min'; }
+      row.step = Number(what.value);
+    } }, ...Setup.STEPS.map((text, i) => el('option', { value: i, textContent: text })).filter((o) => own || o.value !== '4'));
+    what.value = step;
+    what.setAttribute('aria-label', label); amount.setAttribute('aria-label', `${label}: after`); unit.setAttribute('aria-label', `${label}: unit`);
+    row.time = el('span', {}, 'after', amount, unit);
+    row.node = el('div', { className: 'step' }, el('b', { textContent: label }), what, row.time);
+    return row;
+  });
+  $('steps').replaceChildren(...setup.rows.map((row) => row.node));
+  $('reset-unit').replaceChildren(...Object.entries(RESET_UNITS).filter(([key]) => key !== 's' || unit === 's').map(([value, textContent]) => el('option', { value, textContent })));
+  $('reset-unit').value = unit; $('reset-amount').value = unit === 'never' ? 1 : amount;
+  $('program').value = r.program; $('message').value = r.message; $('on-errors').checked = r.on_errors;
+  $('program-as').textContent = `It runs as ${Setup.accountLabel(s.account)}.`;
+  drawSetup();
+  setup.rows[0].node.querySelector('select').focus({ focusVisible: false });
+}
+/** What the window says now, or why that is not possible. */
+function recoveryForm() {
+  const rows = [];
+  for (const row of setup.rows) {
+    const { ms, why } = row.step ? Setup.toMs(String(row.amount), row.unit) : row;
+    if (why) return { why: `${row.label}: ${why}` };
+    rows.push({ step: row.step, ms });
+  }
+  const { seconds, why } = Setup.toSeconds($('reset-amount').value, $('reset-unit').value);
+  if (why) return { why: `Start counting again: ${why}` };
+  const to = Setup.collect(rows, { ...setup.seen, reset: seconds, program: $('program').value, message: $('message').value, on_errors: $('on-errors').checked });
+  return Setup.has(to, 3) && !to.program.trim() ? { why: 'Type the program to run.' } : { to };
+}
+$('recovery-yes').onclick = () => {
+  const { s, seen } = setup, { to, why } = recoveryForm();
+  if (why) { say(why); return; }
+  sendRecovery(s, to, seen);
+};
+function sendRecovery(s, to, seen, undoes) {
+  const q = Setup.recoveryQuestion(s, to);
+  ask(s, q, () => send(s, { do: 'recovery', id: s.id, to, seen, ...(undoes ? { undoes } : {}), sure: Boolean(q) }));
+}
+/** Takes back a change from the list. */
+function undoChange(s, e) {
+  const { kind = 'startup', old, new: now, key } = e;
+  if (kind === 'startup') changeStartup(s, old, now, key);
+  else if (kind === 'recovery') sendRecovery(s, old, now, key);
+  else if (Setup.accountKind(old.account) === 'normal') openAccount(s, { to: old, seen: now, key });
+  else { const q = Setup.accountQuestion({ ...s, ...now }, old, { guard: GUARD, undo: true }); ask(s, q, () => send(s, { do: 'account', id: s.id, to: old, seen: now, undoes: key, sure: q.strong })); }
+}
+/** What became of a change of account or recovery. Its window may be closed by now. */
+function onSetup(s, { do: what, to, undoes, answer: a }, sent, before) {
+  const open = setup?.kind === what && setup.s === s ? setup : null, account = what === 'account';
+  const tellPerson = (text) => { if (open) say(text); else notify(text); };
+  switch (a.kind) {
+    case 'done': {
+      if (open) { setup = null; $(what).close(); $(`change-${what}`)?.focus({ focusVisible: false }); }
+      const moved = account && !Setup.sameAccount(before.account, to.account);
+      const text = !account ? (undoes ? 'The old steps are back.' : 'The new steps are saved.') : moved ? `Now ${Setup.accountLabel(to.account)}.` : `${Setup.describe('account', before, to)}.`;
+      return notify([undoes ? `${s.name}: Undone.` : `${s.name}:`, text, account && s.state !== 'Stopped' ? (moved ? 'It keeps its old account until it restarts.' : 'This works after it restarts.') : '', a.granted ? `${to.account} may now log on as a service.` : ''].filter(Boolean).join(' '));
+    }
+    case 'changed': {
+      const now = account ? `Another program changed the account. It is ${Setup.accountLabel(a.now.account)} now.` : 'Another program changed these steps.';
+      if (open) { open.seen = a.now; say(`${now} Apply again to replace that.`); drawSetup(); return; }
+      return ask(s, { title: 'Changed by another program', text: `${now} Replace that?`, list: account ? [] : [Setup.describe(what, a.now, to)].filter(Boolean), yes: 'Change anyway', strong: sent.sure }, () => send(s, { ...sent, seen: a.now }), true);
+    }
+    case 'password':
+      if (!open) openAccount(s, { to, seen: sent.seen, key: undoes });
+      say('Type the password of this account.'); $('password').focus();
+      return;
+    case 'sure': return ask(s, { title: 'Are you sure?', text: GUARD[s.id.toLowerCase()] ?? 'This can affect the whole PC.', list: [], yes: 'Continue', strong: true }, () => send(s, { ...sent, sure: true }), true);
+    case 'busy': return tellPerson(`${s.name} is still busy with something else.`);
+    case 'declined': return tellPerson('Nothing was changed. Windows needs your permission for this.');
+    case 'lost': return tellPerson('The connection to the part with admin rights ended. Check whether the change was made.');
+    default: return tellPerson(a.text || 'This did not work.');
+  }
+}
+
 function onSlow({ id }) { const s = find(id); if (s) notify(`Still working on ${s.name}.`); }
-function onAnswer({ id, do: what, to, undoes, answer: a }) {
+function onAnswer(message) {
+  const { id, do: what, to, undoes, answer: a } = message;
   const sent = work.get(id.toLowerCase());
   work.delete(id.toLowerCase());
   const s = find(id);
   if (!s) { notify(a.text || (a.kind === 'done' ? 'Done. The service is gone now.' : 'This service was removed.')); return; }
-  const before = s.state;
+  const before = s.state, login = loginOf(s), setting = ['account', 'recovery'].includes(what), now = a.kind === 'done' ? to : a.kind === 'changed' ? a.now : null;
   if (a.kind === 'done' && what === 'startup') { Object.assign(s, to); edits.delete(id.toLowerCase()); }
+  if (setting && now) Object.assign(s, what === 'account' ? now : { recovery: now });
   fillRow(s); redraw();
+  if (setting) { onSetup(s, message, sent, login); return; }
   const again = (q, more) => ask(s, q, () => send(s, { ...sent, ...more }), true);
   switch (a.kind) {
     case 'done':
@@ -377,10 +552,12 @@ $('close-changes').onclick = () => $('changes').close();
 function onChanges(entries) {
   $('no-changes').hidden = entries.length > 0;
   $('change-list').replaceChildren(...entries.slice(0, 500).map((e) => {
-    const s = find(e.id), now = s?.start ? startLabel(startOf(s)) : 'unknown';
-    const undo = e.undone ? el('small', { textContent: 'Undone' }) : el('button', { className: 'chip', textContent: 'Undo', onclick: () => { const now = find(e.id); if (now) changeStartup(now, e.old, e.new, e.key); else notify('This service was removed.'); } });
-    if (!e.undone) undo.setAttribute('aria-label', `Undo: ${e.name} back to ${startLabel(e.old)}`);
-    return el('li', {}, el('div', {}, el('b', { textContent: e.name }), el('p', { textContent: `${startLabel(e.old)} to ${startLabel(e.new)}${e.certain ? '' : `. May have been changed. It is ${now} now.`}` }), el('small', { textContent: new Date(e.time * 1000).toLocaleString() + (e.undoes ? ', undo' : '') })), undo);
+    const s = find(e.id), kind = e.kind ?? 'startup', text = Setup.describe(kind, e.old, e.new) || 'Saved again without a difference';
+    const now = !s ? 'The service is gone.' : kind === 'startup' ? `It is ${s.start ? startLabel(startOf(s)) : 'unknown'} now.` : kind === 'account' ? `It is ${s.account ? Setup.accountLabel(s.account) : 'unknown'} now.` : 'See its details.';
+    const final = kind === 'account' && text === 'Password changed'; // nobody has the old one
+    const undo = e.undone ? el('small', { textContent: 'Undone' }) : final ? '' : el('button', { className: 'chip', textContent: 'Undo', onclick: () => { const now = find(e.id); if (now) undoChange(now, e); else notify('This service was removed.'); } });
+    if (undo.setAttribute && !e.undone) undo.setAttribute('aria-label', `Undo for ${e.name}: ${text}`);
+    return el('li', {}, el('div', {}, el('b', { textContent: e.name }), el('p', { textContent: `${text}${e.certain ? '' : `. May have been changed. ${now}`}` }), el('small', { textContent: new Date(e.time * 1000).toLocaleString() + (e.undoes ? ', undo' : '') })), undo);
   }));
 }
 
@@ -406,7 +583,7 @@ for (const menu of document.querySelectorAll('.menu')) {
   menu.addEventListener('beforetoggle', (e) => { if (e.newState === 'closed' && menu.contains(document.activeElement)) (typeof menu.back === 'function' ? menu.back() : menu.back)?.focus({ focusVisible: false }); });
 }
 addEventListener('contextmenu', (e) => {
-  if (e.target.matches?.('input[type=text]') && e.button === 2) return; // Windows' own menu, for pasting
+  if (e.target.matches?.('input:is([type=text], [type=password])') && e.button === 2) return; // Windows' own menu, for pasting
   e.preventDefault();
   if (e.target.closest?.('.menu, dialog')) return;
   const clicked = e.target.closest?.('.row')?.service, byKey = !clicked && [$('rows'), $('search')].includes(e.target) && chosen && !gone && shown.includes(chosen);

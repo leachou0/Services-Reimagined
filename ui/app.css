@@ -115,6 +115,40 @@ kbd { min-width: 26px; padding: 0 8px; border: 1px solid var(--line); border-rad
 .row.busy .state::before { background: var(--accent); animation: busy 900ms ease-in-out infinite alternate; }
 @keyframes busy { to { opacity: .25; transform: scale(.7); } }
 
+/* The windows for account and recovery */
+.setup { width: 520px; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); padding: 16px 20px 18px; font-size: 13px; }
+.setup[open] { display: flex; flex-direction: column; }
+.setup header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-right: -8px; }
+.setup h1 { font-size: 17px; overflow-wrap: anywhere; }
+.setup .body { min-height: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; margin: 0 -8px; padding: 10px 8px 4px; scrollbar-width: thin; scrollbar-color: rgb(var(--ink) / .22) transparent; }
+.setup .body > [hidden], .setup .body [hidden] { display: none; }
+.setup fieldset { margin: 0; }
+.setup small { display: block; margin-top: 1px; color: var(--soft); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
+.setup label { color: var(--nav); }
+.setup input:is([type=radio], [type=checkbox]) { flex: none; width: 16px; height: 16px; margin: 2px 0 0; accent-color: var(--accent); }
+.who { border-radius: 10px; }
+.who label, .tick { display: flex; gap: 10px; padding: 7px 10px; border: 1px solid transparent; border-radius: 8px; cursor: pointer; }
+.who b { font-weight: 500; color: var(--text); }
+.who label:has(:checked) { background: var(--picked); border-color: var(--picked-edge); }
+.who label:has(:checked) small { color: var(--on-picked); }
+.field { min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--chip); color: var(--text); font: inherit; }
+.field::placeholder { color: var(--soft); opacity: 1; }
+select.field { padding: 0 6px; }
+select.field option { background: var(--bg); color: var(--text); }
+:is(#other, #passwords, #program-row, #message-row) > .field, #passwords .field { width: 100%; margin-top: 4px; }
+#passwords { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
+#steps { display: grid; gap: 8px; }
+.step { display: grid; grid-template-columns: 100px minmax(0, 1fr) 190px; align-items: center; gap: 8px; min-height: 32px; }
+.step b { font-weight: 500; color: var(--nav); }
+.step span { display: grid; grid-template-columns: auto minmax(0, 1fr) 84px; align-items: center; gap: 6px; color: var(--soft); }
+.line { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--hair); }
+.line input { width: 72px; }
+.tick { padding-left: 0; }
+.why { flex: none; color: var(--red); overflow-wrap: anywhere; }
+.why:not(:empty) { margin-top: 8px; }
+.setup .choice { flex: none; margin-top: 12px; }
+#details dl + .chip { margin-top: 8px; }
+
 #ask, #params { width: 440px; max-width: calc(100vw - 32px); padding: 20px; }
 #ask h1, #params h1 { font-size: 17px; overflow-wrap: anywhere; }
 #ask-text { margin-top: 8px; color: var(--nav); text-wrap: pretty; }
@@ -136,8 +170,11 @@ kbd { min-width: 26px; padding: 0 8px; border: 1px solid var(--line); border-rad
 .settings-row:has(#open-changes) { margin-bottom: 0; }
 .settings-row:has(#open-settings) { margin-top: 2px; }
 
+/* On low windows every field should be in view without scrolling. */
+@media (max-height: 640px) { .who small:not(#own-name) { display: none; } .who label { padding-block: 4px; } .setup .body { gap: 8px; } }
 @media (prefers-reduced-motion: reduce) { .row.busy .state::before { animation: none; } }
 @media (hover: hover) {
+  .who label:not(:has(:checked)):hover { background: rgb(var(--ink) / .04); }
   .chip.main:enabled:hover { background: var(--accent-hover); }
   #ask.strong .main:hover { background: color-mix(in srgb, var(--red) 86%, var(--text)); }
   [aria-disabled=true]:hover { background: none !important; }

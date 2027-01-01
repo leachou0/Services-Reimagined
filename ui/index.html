@@ -100,8 +100,40 @@
 </dialog>
 <dialog id="changes" aria-labelledby="changes-title">
   <header><h1 id="changes-title">Changes</h1><button id="close-changes" class="tool" aria-label="Close changes"><svg data-icon="x"></svg></button></header>
-  <p id="no-changes">No startup type was changed in this app yet.</p>
+  <p id="no-changes">Nothing was changed in this app yet.</p>
   <ul id="change-list"></ul>
+</dialog>
+<dialog id="account" class="setup" aria-labelledby="account-title">
+  <header><h1 id="account-title"></h1><button id="account-close" class="tool" aria-label="Close"><svg data-icon="x"></svg></button></header>
+  <div class="body">
+    <fieldset class="who"><legend>Run this service as</legend>
+      <label><input type="radio" name="who" value="system"><span><b>Local System</b><small>Can do almost anything on this PC.</small></span></label>
+      <label><input type="radio" name="who" value="local"><span><b>Local Service</b><small>Few rights. No name on the network.</small></span></label>
+      <label><input type="radio" name="who" value="network"><span><b>Network Service</b><small>Few rights. Uses this PC's name on the network.</small></span></label>
+      <label><input type="radio" name="who" value="own"><span><b>This service's own account</b><small id="own-name"></small></span></label>
+      <label><input type="radio" name="who" value="other"><span><b>Another account</b><small>A user of this PC or of a company network.</small></span></label>
+    </fieldset>
+    <div id="other">
+      <label for="account-name">Account</label><input id="account-name" class="field" type="text" list="users" maxlength="256" placeholder=".\name or COMPANY\name" spellcheck="false" autocomplete="off"><datalist id="users"></datalist>
+      <div id="passwords"><div><label for="password">Password</label><input id="password" class="field" type="password" maxlength="512" autocomplete="new-password"></div>
+        <div><label for="password2">Repeat the password</label><input id="password2" class="field" type="password" maxlength="512" autocomplete="new-password"></div></div>
+    </div>
+    <label id="desktop-row" class="tick"><input id="desktop" type="checkbox"><span>Let it show windows on the desktop<small>Windows ignores this unless it is set up for it.</small></span></label>
+  </div>
+  <p id="account-why" class="why" role="alert"></p>
+  <div class="choice"><button id="account-no" class="chip">Cancel</button><button id="account-yes" class="chip main">Apply</button></div>
+</dialog>
+<dialog id="recovery" class="setup" aria-labelledby="recovery-title">
+  <header><h1 id="recovery-title"></h1><button id="recovery-close" class="tool" aria-label="Close"><svg data-icon="x"></svg></button></header>
+  <div class="body">
+    <div id="steps"></div>
+    <div class="line"><label for="reset-amount">Start counting again after</label><input id="reset-amount" class="field" type="text" inputmode="decimal" maxlength="12"><select id="reset-unit" class="field" aria-label="Unit for starting again"></select></div>
+    <div id="program-row"><label for="program">Program to run</label><input id="program" class="field" type="text" maxlength="8000" spellcheck="false" autocomplete="off" placeholder='"C:\folder\program.exe" /option'><small id="program-as"></small></div>
+    <div id="message-row"><label for="message">Message to other PCs before this one restarts</label><input id="message" class="field" type="text" maxlength="8000" autocomplete="off"></div>
+    <label class="tick"><input id="on-errors" type="checkbox"><span>Also when it stops with an error<small>Otherwise only when it crashes. Windows uses this from its next start.</small></span></label>
+  </div>
+  <p id="recovery-why" class="why" role="alert"></p>
+  <div class="choice"><button id="recovery-no" class="chip">Cancel</button><button id="recovery-yes" class="chip main">Apply</button></div>
 </dialog>
 <dialog id="params" aria-labelledby="params-title">
   <h1 id="params-title"></h1>

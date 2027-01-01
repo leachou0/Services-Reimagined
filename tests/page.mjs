@@ -138,12 +138,12 @@ await sent();
 await pick('Base'); await js('$("act-stop").click()');
 await late('User', ['Far']);
 check('a late answer does not replace the open question', (await asked())?.[0], 'Stop Base?');
-await js('$("ask-no").click()'); await sleep(50);
+await js('$("ask-no").click()'); await sleep(250);
 check('its own question follows, with the focus on Cancel', [(await asked())?.[0], await js('document.activeElement.id')], ['Stop User?', 'ask-no']);
 await call('onAnswer', { id: 'Nerve', do: 'restart', answer: { kind: 'failed', text: 'No.', stopped: ['Nerve'] } });
 await call('onChange', { changed: [], removed: ['User', 'Nerve'] }); await sleep(50);
 check('a list of stopped services is kept, even if one is removed', (await asked())?.slice(0, 2), ['Some services are still stopped', ['Nerve']]);
-await js('$("ask-yes").click()'); await sleep(50);
+await js('$("ask-yes").click()'); await sleep(250);
 check('then nothing is left', [await asked(), await sent()], [null, []]);
 await fresh(); await sent(); await pick('Base'); await js('$("act-stop").focus()');
 for (const autoRepeat of [false, true, true]) { await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', autoRepeat }); await sleep(30); }
@@ -207,6 +207,118 @@ if (shots) {
   await js('look.mode = "light"; applyLook()'); await pick('Base2'); await js('$("rows").scrollTop = 0'); await pick('Idle'); await type('Automatic (delayed)'); await shot('light-editor');
   await pick('Nerve'); await js('$("act-stop").click()'); await shot('light-question'); await js('$("ask-no").click(); look.mode = "dark"; applyLook()');
   for (const [name, width, height, scale] of [['small', 900, 560, 1], ['large', 1280, 840, 2]]) { await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false }); await sleep(100); await shot(name); await js('openActions()'); await sleep(250); await shot(name + '-menu'); await js('$("menu").hidePopover()'); }
+}
+
+// ---- Account ----
+const login = (account, desktop = false) => ({ account, desktop }), ANN = '.\\Ann', LOCAL = 'NT AUTHORITY\\LocalService';
+const set = (id, value) => js(`(() => { const n = $(${JSON.stringify(id)}); n.value = ${JSON.stringify(value)}; n.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+const who = (kind) => js(`document.querySelector('#account input[value=${kind}]').click()`);
+const form = (id) => js(`[$('${id}').open, $('${id}-yes').disabled, $('${id}-why').textContent]`);
+const secrets = () => js(`[$('password').value, $('password2').value, JSON.stringify([...work]).includes('hunter2')]`);
+const fill = async () => { await who('other'); await set('account-name', ANN); await set('password', 'hunter2'); await set('password2', 'hunter2'); };
+await fresh(); await sent(); await pick('Base');
+await js('$("change-account").click()');
+check('the account window starts with what is set', [await js('document.querySelector("#account input[name=who]:checked").value'), (await form('account')).slice(0, 2), await sent()], ['system', [true, true], [{ do: 'accounts' }]]);
+await call('onAccounts', [ANN, '.\\<b>x']); check('users of this PC are offered', await js('[...$("users").options].map((o) => o.value)'), [ANN, '.\\<b>x']);
+await shot('account');
+await who('other'); await set('account-name', ANN);
+check('a normal account asks for a password', await js('[$("passwords").checkVisibility(), $("desktop").checkVisibility()]'), [true, false]);
+await set('password', 'hunter2'); await set('password2', 'hunter3'); await js('$("account-yes").click()');
+check('different passwords are refused', [(await form('account'))[2], await asked(), await sent()], ['The passwords are not the same.', null, []]);
+await set('password2', 'hunter2'); await shot('account-other'); await js('$("account-yes").click()');
+check('Apply asks first', [(await asked())?.[0], await sent()], ['Change the account of Base?', []]);
+await js('$("ask-yes").click()');
+const wanted = { do: 'account', id: 'Base', to: login(ANN), seen: login('LocalSystem'), sure: false, password: 'hunter2' };
+check('then sends it once', await sent(), [wanted]);
+check('the password is gone from the page at once', await secrets(), ['', '', false]);
+check('it waits', await js('[$("account-yes").textContent, $("account-yes").disabled]'), ['Working…', true]);
+for (const [kind, text] of [['declined', 'Nothing was changed. Windows needs your permission for this.'], ['failed', 'The account name or password is wrong. Nothing was changed.'], ['lost', 'The connection to the part with admin rights ended. Check whether the change was made.']]) {
+  await answer('Base', 'account', { kind, text, stopped: [] }, { to: wanted.to });
+  check(`${kind}: what was typed stays, without the password`, [await js('[$("account-name").value, $("account").open]'), (await form('account'))[2], await secrets()], [[ANN, true], text, ['', '', false]]);
+  await set('password', 'hunter2'); await set('password2', 'hunter2'); await js('$("account-yes").click(); $("ask-yes").click()'); await sent();
+}
+await answer('Base', 'account', { kind: 'changed', now: login(LOCAL) }, { to: wanted.to });
+check('a change by others is shown', [(await form('account'))[2].includes('Local Service'), await js('$("account-name").value'), await secrets()], [true, ANN, ['', '', false]]);
+await fill(); await js('$("account-yes").click(); $("ask-yes").click()');
+check('and the new value goes along next time', (await sent())[0]?.seen, login(LOCAL));
+await answer('Base', 'account', { kind: 'password' }, { to: wanted.to });
+check('a missing password gets the focus', await js('document.activeElement.id'), 'password');
+await fill(); await js('$("account-yes").click(); $("ask-yes").click()'); await sent();
+await call('onChange', { changed: [{ id: 'Base', state: 'Running', pid: 77, can_stop: true, can_pause: false }], removed: [] });
+await js(`onReload({ services: ${JSON.stringify(LIST)}, details: {}, fully: false })`);
+check('live updates leave the window alone', await js('[$("account").open, $("account-name").value]'), [true, ANN]);
+await answer('Base', 'account', { kind: 'done', old: null, exit: null, granted: true }, { to: wanted.to });
+check('done closes it and says what else changed', [await js('$("account").open'), (await note()).includes(`${ANN} may now log on as a service.`), await js('find("Base").account'), await js('document.activeElement.id')], [false, true, ANN, 'change-account']);
+await js('$("change-account").click()');
+check('the same account without a password is no change', [await js('$("account-name").value'), (await form('account'))[1]], [ANN, true]);
+await set('password', 'new'); check('a new password is one', (await form('account'))[1], false);
+await press('Escape'); await sleep(50); await js('$("change-account").click()');
+check('closing forgets the password', await secrets(), ['', '', false]); await press('Escape'); await sleep(50);
+await pick('Nerve'); await js('$("change-account").click()'); await who('local'); await js('$("account-yes").focus(); $("account-yes").click()');
+check('a needed service shows the risk, and Enter does not accept it', await js('[$("ask-text").textContent.includes("The network may stop working."), document.activeElement.id]'), [true, 'ask-no']);
+await press('Escape'); await sleep(50);
+check('Esc closes only the top window', await js('[$("ask").open, $("account").open]'), [false, true]);
+await call('onChange', { changed: [], removed: ['Nerve'] });
+check('removed meanwhile', [await js('$("account").open'), await note()], [false, 'Nerve was removed.']);
+await pick('Idle'); await js('$("change-account").click()'); await js('$("desktop").click()'); await js('$("account-yes").click()');
+check('the desktop flag is a change of its own', (await asked())?.[0], 'Let Idle show windows on the desktop?');
+await js('$("ask-yes").click()'); check('and goes along', (await sent()).at(-1)?.to, login('LocalSystem', true));
+await pick('Mine'); check('per-user services say why not', await js('[Boolean($("change-account")), Boolean($("change-recovery"))]'), [false, false]);
+await call('onAdded', { services: [S('Dark', { account: '' })], details: { Dark: D({ recovery: null }) } }); await pick('Dark');
+check('and so does what could not be read', await js('[Boolean($("change-account")), Boolean($("change-recovery")), $("details").textContent.split("so it cannot be changed").length]'), [false, false, 3]);
+
+// ---- Recovery ----
+const six = { reset: 86400, steps: [[1, 1000], [1, 1500], [0, 0], [1, 90000], [4, 5], [1, 60000]], program: 'kept.exe <b>', message: '@x.dll,-5', on_errors: true };
+await fresh(); await js(`onAdded({ services: [find('Idle')].map(({ id, name }) => ({ ...${JSON.stringify(S('Idle'))}, id, name })), details: { Idle: ${JSON.stringify(D({ recovery: six }))} } })`); await sent();
+await pick('Idle'); await js('$("change-recovery").click()');
+check('every step has its row', await js('[$("steps").children.length, $("steps").children[0].textContent.includes("First failure"), $("steps").children[5].textContent.includes("After that")]'), [6, true, true]);
+check('nothing changed, nothing to apply', (await form('recovery')).slice(0, 2), [true, true]);
+check('fields show only when they are used', await js('[$("program").checkVisibility(), $("message").checkVisibility()]'), [false, false]);
+await shot('recovery');
+await set('reset-amount', '2'); await js('$("recovery-yes").click()');
+check('only what was changed is different', await sent(), [{ do: 'recovery', id: 'Idle', to: { ...six, reset: 172800 }, seen: six, sure: false }]);
+await answer('Idle', 'recovery', { kind: 'declined' }, { to: { ...six, reset: 172800 } });
+check('a no to UAC keeps it', [await js('$("reset-amount").value'), (await form('recovery'))[1]], ['2', false]);
+const step = (i, n) => js(`(() => { const n = $('steps').children[${i}].querySelector('select'); n.value = '${n}'; for (const type of ['input', 'change']) n.dispatchEvent(new Event(type, { bubbles: true })); })()`);
+await step(0, 3); check('a program step shows the program', await js('[$("program").checkVisibility(), $("program").value]'), [true, 'kept.exe <b>']);
+await set('program', ' '); await js('$("recovery-yes").click()');
+check('and needs one', [(await form('recovery'))[2], await sent()], ['Type the program to run.', []]);
+await set('program', '"C:\\<img src=x>\\a.exe" /x'); await shot('recovery-program'); await js('$("recovery-yes").click()');
+check('the whole command is shown and stays text', await js('[$("ask-list").textContent, $("ask").querySelectorAll("img").length, document.activeElement.id]'), ['"C:\\<img src=x>\\a.exe" /x', 0, 'ask-no']);
+await shot('recovery-question'); await js('$("ask-no").click()');
+await step(0, 2); await js('$("recovery-yes").click()');
+check('a restart of the PC is said', await js('[$("ask-text").textContent, $("message").checkVisibility()]'), ['Windows will restart this PC without asking when the service fails.', true]);
+await js('$("ask-yes").click()');
+const sentNow = (await sent())[0]; check('hidden fields are kept, and the yes goes along', [sentNow?.to.program, sentNow?.to.message, sentNow?.to.steps[0], sentNow?.sure], ['"C:\\<img src=x>\\a.exe" /x', '@x.dll,-5', [2, 1000], true]);
+await answer('Idle', 'recovery', { kind: 'done', old: null, exit: null, granted: false }, { to: sentNow.to });
+check('done closes it', [await js('$("recovery").open'), await js('find("Idle").recovery.reset')], [false, 172800]);
+await js('$("change-recovery").click()'); await js('(() => { const n = $("steps").children[1].querySelector("input"); n.value = "x"; n.dispatchEvent(new Event("input", { bubbles: true })); })()'); await js('$("recovery-yes").click()');
+check('a wrong delay says so', [(await form('recovery'))[2], await sent()], ['Second failure: Type a number, zero or more.', []]);
+await js('$("recovery-no").click()');
+
+// ---- Undo of both ----
+await sent(); await js('$("open-changes").click()');
+const L = (key, old, now, more) => ({ ...E(key), kind: 'account', old, new: now, ...more });
+await call('onChanges', [L('p', login(ANN), login(ANN)), L('n', login(ANN), login(LOCAL)), L('l', login(LOCAL), login(ANN)), { ...E('r'), kind: 'recovery', old: six, new: { ...six, program: '<img src=x>' } }]);
+check('each kind is described', await js('[...$("change-list").children].map((li) => li.querySelector("p").textContent)'), ['Password changed', '.\\Ann to Local Service', 'Local Service to .\\Ann', 'Program: kept.exe <b> to <img src=x>']);
+check('a new password cannot be undone', await js('[...$("change-list").children].map((li) => li.querySelectorAll("button").length)'), [0, 1, 1, 1]);
+await shot('changes-all'); await sent();
+const undo = (i) => js(`$("change-list").children[${i}].querySelector("button").click()`);
+await undo(1); check('undo to a normal account asks for its password', await js('[$("account").open, $("account-name").value, document.activeElement.id]'), [true, ANN, 'password']);
+await set('password', 'hunter2'); await set('password2', 'hunter2'); await js('$("account-yes").click(); $("ask-yes").click()');
+check('and then sends it', (await sent()).filter((m) => m.do === 'account'), [{ do: 'account', id: 'Idle', to: login(ANN), seen: login(LOCAL), undoes: 'n', sure: false, password: 'hunter2' }]);
+await answer('Idle', 'account', { kind: 'done', granted: false }, { to: login(ANN), undoes: 'n' });
+await undo(2); await js('$("ask-yes").click()');
+check('undo to a built-in one needs none', await sent(), [{ do: 'account', id: 'Idle', to: login(LOCAL), seen: login(ANN), undoes: 'l', sure: false }]);
+await answer('Idle', 'account', { kind: 'changed', now: login('LocalSystem') }, { to: login(LOCAL), undoes: 'l' });
+check('if others changed it meanwhile, it asks', await js('[$("ask").open, $("ask-text").textContent.includes("Local System")]'), [true, true]); await js('$("ask-no").click()'); await sleep(250);
+await undo(3); check('undo of recovery sends the old steps', (await sent())[0], { do: 'recovery', id: 'Idle', to: six, seen: { ...six, program: '<img src=x>' }, undoes: 'r', sure: false });
+await answer('Idle', 'recovery', { kind: 'done' }, { to: six, undoes: 'r' }); await js('$("close-changes").click()');
+if (shots) for (const [name, width, height, scale, mode] of [['small', 900, 560, 1, 'light'], ['large', 1280, 840, 2, 'dark']]) {
+  await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false }); await js(`look.mode = "${mode}"; applyLook()`);
+  await js('$("change-account").click()'); await fill(); await shot(`${name}-account`); await js('$("account-no").click()');
+  await js('$("change-recovery").click()'); await step(0, 3); await step(1, 2); await shot(`${name}-recovery`); await js('$("recovery-no").click()');
+  await shot(`${name}-details`);
 }
 
 // ---- Settings ----
