@@ -66,6 +66,14 @@ test('services it does not fit are left out and said', () => {
   assert.match(p.question.text, /1 selected service is left out/);
   assert.equal(plan('stop', idle).question, null);
 });
+test('one that cannot stop itself but is in the way is not called left out', () => {
+  const stuck = R('Stuck', { can_stop: false });
+  const q = A.plan('stop', [base, stuck], { ...around, users: (s) => (s === base ? [stuck] : []) }).question;
+  assert.doesNotMatch(q.text, /left out/);
+  assert.match(q.text, /Windows does not allow stopping Stuck, so this may fail\./);
+  assert.deepEqual([q.title, q.yes], ['Stop 1 service?', 'Stop all 2']);
+});
+test('each step knows whom it covers', () => assert.deepEqual(plan('restart', far, user, base, lone).steps.map((x) => x.covers.map((s) => s.id).sort()), [['Base', 'Far', 'User'], ['Lone']]));
 test('the question names everyone it touches once', () => {
   const q = plan('stop', base, far).question;
   assert.equal(q.title, 'Stop 2 services?');
@@ -91,7 +99,8 @@ test('restoring says what changes and warns about what gets disabled', () => {
   let q = A.restoreQuestion([to(lone, 'Automatic'), to(far, 'Disabled')], { ...around, label });
   assert.deepEqual([q.title, q.list, q.yes, q.strong, q.text], ['Restore 2 startup types?', ['Lone: Manual to Automatic', 'Far: Manual to Disabled'], 'Restore 2', false, '']);
   q = A.restoreQuestion([to(base, 'Disabled'), to(far, 'Disabled')], { ...around, label });
-  assert.match(q.text, /1 other service needs them and will not start any more: User\./);
+  assert.match(q.text, /1 other service needs them and will not start any more\.$/);
+  assert.deepEqual(q.list.slice(2), ['User (will not start any more)']);
   q = A.restoreQuestion([to(R('Nerve'), 'Disabled')], { ...around, label });
   assert.ok(q.strong); assert.match(q.text, /The network may stop working/); assert.equal(q.title, 'Restore 1 startup type?');
   assert.equal(A.restoreQuestion([to(R('Nerve'), 'Automatic')], { ...around, label }).strong, false);

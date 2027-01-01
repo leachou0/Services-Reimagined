@@ -11,6 +11,7 @@ const Model = (() => {
   const UNSIGNED = {
     unsigned: 'Nobody. The file has no signature', broken: 'The file was changed after it was signed', unproven: 'Signed, but Windows cannot confirm by whom', missing: 'The file is missing',
     hidden: 'Not known. It runs in svchost.exe, and Windows does not say from which file', unknown: 'Could not be checked',
+    runner: 'Microsoft Windows, but this program only runs another file',
   };
   /** Who signed the file, or why that is not known. Null while it is being checked. */
   const signText = (signed) => (!signed ? 'Checking…' : signed.state === 'valid' ? signed.signer : UNSIGNED[signed.state] ?? UNSIGNED.unknown);

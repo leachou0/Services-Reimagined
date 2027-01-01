@@ -30,7 +30,7 @@ foreach ($w in $windows) {
 if ($Signatures) {
     $other = 0
     foreach ($s in $dump.signatures) {
-        if ($s.is.state -in 'hidden', 'missing') { "$($s.file): $($s.is.state)"; continue }
+        if ($s.is.state -in 'hidden', 'missing', 'runner') { "$($s.file): $($s.is.state)"; continue }
         $w = Get-AuthenticodeSignature -LiteralPath $s.file
         $windows = if ($w.Status -eq 'Valid') { $w.SignerCertificate.GetNameInfo('SimpleName', $false) } elseif ($w.Status -eq 'NotSigned') { 'unsigned' } else { "$($w.Status)" }
         $app = if ($s.is.state -eq 'valid') { $s.is.signer } else { $s.is.state }

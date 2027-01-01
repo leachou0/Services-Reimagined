@@ -133,7 +133,8 @@ fn save_snapshot(folder: &Path, services: &[Service], title: Option<&str>, name:
         file.write_all(json!({ "name": title, "time": time, "services": all }).to_string().as_bytes())?;
         file.sync_data()
     };
-    save().map_err(|e| e.to_string())?;
+    // Half a file would be of no use, and nobody would see it in the app.
+    if let Err(e) = save() { let _ = std::fs::remove_file(folder.join(name)); return Err(e.to_string()); }
     let mut old: Vec<String> = std::fs::read_dir(&folder).into_iter().flatten().flatten().filter_map(|f| f.file_name().into_string().ok()).filter(|n| n.is_ascii() && is_automatic(n)).collect();
     old.sort();
     for name in old.iter().rev().skip(KEEP) { let _ = std::fs::remove_file(folder.join(name)); }

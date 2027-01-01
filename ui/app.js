@@ -115,7 +115,7 @@ function removeService(s) {
   edits.delete(s.id.toLowerCase());
   if (setup?.s === s) { const { kind } = setup; setup = null; $(kind).close(); notify(`${s.name} was removed.`); }
   if (asking === s && onYes) { $('ask').close(); notify(`${s.name} was removed.`); }
-  if (picked.size > 1 && picked.delete(s)) { s.row.ariaSelected = 'false'; if (chosen === s) lead([...picked].at(-1)); }
+  if (picked.size > 1 && picked.delete(s)) { s.row.ariaSelected = 'false'; if (chosen === s) lead([...picked].at(-1)); if (picked.size === 1) readErrors(); }
   if (chosen === s) { gone = true; $('rows').removeAttribute('aria-activedescendant'); $('search').removeAttribute('aria-activedescendant'); }
 }
 function draw(top) {
@@ -123,7 +123,7 @@ function draw(top) {
   shown = Model.find(all, { query: $('search').value, view, chips: [...chips], sort });
   for (const s of shown) if (s.marks !== key) { s.marks = key; s.label.replaceChildren(...marked(s, words)); }
   // Nothing that is out of sight may be acted on.
-  if (picked.size > 1) { const seen = shown.filter((s) => picked.has(s)); if (seen.length < picked.size) { select(seen.length ? seen : [chosen]); drawDetails(true); drawActions(); readErrors(); } }
+  if (picked.size > 1) { const seen = shown.filter((s) => picked.has(s)); if (seen.length < picked.size) { if (!seen.length) chosen = null; select(seen); drawDetails(true); drawActions(); readErrors(); } }
   const scroll = top ? 0 : $('rows').scrollTop;
   $('rows').replaceChildren(...shown.map((s) => s.row));
   $('rows').scrollTop = scroll;
@@ -170,7 +170,8 @@ function select(list) {
   for (const s of picked) s.row.setAttribute('aria-selected', 'false');
   picked = new Set(list);
   for (const s of picked) s.row.setAttribute('aria-selected', 'true');
-  if (!picked.has(chosen)) lead(list.at(-1));
+  if (!list.length) for (const id of ['rows', 'search']) $(id).removeAttribute('aria-activedescendant');
+  else if (!picked.has(chosen)) lead(list.at(-1));
 }
 function lead(s) {
   chosen = s; gone = false;
@@ -182,7 +183,7 @@ const group = () => (picked.size > 1 ? shown.filter((s) => picked.has(s)) : null
 function choose(s, reveal, how) {
   const from = shown.indexOf(anchor), to = shown.indexOf(s);
   if (how === 'toggle' && chosen && !gone) {
-    const list = picked.has(s) && picked.size > 1 ? [...picked].filter((p) => p !== s) : [...picked, s];
+    const list = picked.has(s) && picked.size > 1 ? [...picked].filter((p) => p !== s) : [...[...picked].filter((p) => shown.includes(p)), s];
     if (list.includes(s)) lead(s);
     select(list);
     anchor = s;
@@ -324,7 +325,8 @@ function ask(s, q, yes, late) {
   $('ask-no').hidden = Boolean(q.only);
   $('ask').classList.toggle('strong', Boolean(q.strong));
   $('ask').showModal();
-  $(!q.only && (q.strong || late) ? 'ask-no' : 'ask-yes').focus();
+  // A result comes by itself. The next key the person types must not close it unread.
+  $(q.only ? 'ask-title' : q.strong || late ? 'ask-no' : 'ask-yes').focus();
 }
 // Arrives a moment late, when the next question may already be open.
 $('ask').onclose = () => {
@@ -388,19 +390,22 @@ function performAll(act, list) {
   if (batch) { notify('The app is still working on the last group.'); return; }
   const { steps, left, question } = planFor(act, list);
   if (!steps.length) { notify(`None of them: ${left[0].why}`); return; }
-  ask(GROUP, question, () => startBatch(steps.map(({ s, count, also }) => ({
-    s, count,
+  ask(GROUP, question, () => startBatch(steps.map(({ s, covers, also }) => ({
+    s, covers,
     // Another step or program may have done it by now.
     ready: (now) => (act === 'stop' ? now.state === 'Stopped' : act === 'start' && now.state === 'Running') || Actions.fits(now, isBusy(now))[act],
     message: { do: act, id: s.id, also, sure: question.strong },
   })), ...DOING[act]));
 }
+const ENDED = 'started and ended again by itself. Some services do that when there is nothing to do.';
 /** What runs now. Its parts go to the app one after the other, because the same service can be part of two of them. */
 let batch = null;
 function startBatch(parts, doing, did) {
-  batch = { parts, doing, did, at: -1, now: '', done: 0, total: parts.reduce((n, p) => n + p.count, 0), bad: [], off: false };
+  batch = { parts, doing, did, at: -1, now: '', done: 0, total: parts.reduce((n, p) => n + p.covers.length, 0), bad: [], off: false };
   nextPart();
 }
+/** Everyone in a part that did not work. A restart of one service can cover others. */
+const failed = ({ s, covers }, why) => [`${s.name}: ${why}`, ...covers.filter((c) => c !== s).map((c) => `${c.name}: Not restarted, because it goes with ${s.name}.`)];
 function nextPart() {
   const b = batch;
   for (;;) {
@@ -408,8 +413,8 @@ function nextPart() {
     const part = b.parts[++b.at];
     if (!part || b.off) { endBatch(); return; }
     const s = find(part.s.id), why = s ? part.ready(s) : 'It was removed.';
-    if (why === true) { b.done += part.count; continue; }
-    if (why) { b.bad.push(`${part.s.name}: ${why}`); continue; }
+    if (why === true) { b.done += part.covers.length; continue; }
+    if (why) { b.bad.push(...failed(part, why)); continue; }
     b.now = part.s.id.toLowerCase();
     $('batch').hidden = false; $('batch-end').disabled = false;
     setText($('batch-text'), `${b.doing} ${b.at + 1} of ${b.parts.length}`);
@@ -418,11 +423,11 @@ function nextPart() {
   }
 }
 function partAnswered({ do: what, to, answer: a }, sent) {
-  const b = batch, { s, count } = b.parts[b.at], alone = `${ACTS[what] ?? 'Change'} it on its own to decide.`;
-  const bad = (text) => b.bad.push(`${s.name}: ${text}`);
+  const b = batch, { s, covers } = b.parts[b.at], count = covers.length, alone = `${ACTS[what] ?? 'Change'} it on its own to decide.`;
+  const bad = (text) => b.bad.push(...failed(b.parts[b.at], text));
   const names = (ids) => ids.map((id) => find(id)?.name ?? id).join(', ');
   switch (a.kind) {
-    case 'done': b.done += count; break;
+    case 'done': if (what === 'start' && a.exit === 0) bad(`It ${ENDED}`); else b.done += count; break;
     case 'declined': b.off = true; if (b.done || b.bad.length) bad('Windows needs your permission for this.'); else b.no = true; break;
     case 'lost': b.off = true; bad('The connection to the part with admin rights ended. Check whether the action was carried out.'); break;
     // Nobody was asked about these, and the person may be elsewhere by now.
@@ -430,17 +435,25 @@ function partAnswered({ do: what, to, answer: a }, sent) {
     case 'sure': bad(`Windows needs it, or a service that stops with it. ${alone}`); break;
     case 'changed': if (to && same(a.now, to)) b.done += count; else bad(`Another program changed it to ${startLabel(a.now)}.`); break;
     case 'busy': bad('It is still busy with something else.'); break;
-    default: if (a.no_helper) b.off = true; bad([a.text || 'This did not work.', a.stopped?.length ? `Still stopped: ${a.stopped.join(', ')}.` : ''].filter(Boolean).join(' '));
+    default: {
+      if (a.no_helper) b.off = true;
+      // The names of those that stopped and did not come back. The others did.
+      const still = a.stopped ?? [], why = a.text || 'This did not work.', hit = covers.filter((c) => still.includes(c.name) || c.id === a.at);
+      if (what !== 'restart' || !still.length) { bad([why, still.length ? `Still stopped: ${still.join(', ')}.` : ''].filter(Boolean).join(' ')); break; }
+      const others = still.filter((name) => !hit.some((c) => c.name === name));
+      b.done += count - hit.length;
+      b.bad.push(...hit.map((c) => `${c.name}: ${why}`), ...others.map((name) => `${name}: ${why} It was not selected, but stopped with ${s.name}.`));
+    }
   }
   nextPart();
 }
 function endBatch() {
-  const b = batch, list = [...b.bad, ...b.parts.slice(b.at).map((p) => `${p.s.name}: Not tried any more.`)];
+  const b = batch, list = [...b.bad, ...b.parts.slice(b.at).flatMap((p) => p.covers.map((s) => `${s.name}: Not tried any more.`))];
   batch = null;
   $('batch').hidden = true;
   redraw();
   if (b.no) notify('Nothing was changed. Windows needs your permission for this.');
-  else if (list.length) ask(GROUP, { title: `${b.done} of ${Actions.many(b.total)} ${b.did}`, text: 'These were not:', list, yes: 'OK', only: true }, null);
+  else if (list.length) ask(GROUP, { title: `${b.done} of ${Actions.many(b.total)} ${b.did}`, text: 'These need a look:', list, yes: 'OK', only: true }, null);
   else notify(`${Actions.many(b.total)} ${b.did}.`);
 }
 $('batch-end').onclick = () => { if (batch) { batch.off = true; $('batch-end').disabled = true; } };
@@ -685,7 +698,7 @@ function onAnswer(message) {
   switch (a.kind) {
     case 'done':
       if (what === 'startup') notify(undoes ? `${s.name} is back to ${startLabel(to)}.` : `${s.name}: ${startLabel(to)}.${to.start === 'Disabled' && before !== 'Stopped' ? ' It keeps running until it stops.' : ''}`);
-      else if (a.exit === 0) notify(`${s.name} started and ended again by itself. Some services do that when there is nothing to do.`);
+      else if (a.exit === 0) notify(`${s.name} ${ENDED}`);
       else notify(`${s.name} ${{ start: 'started', stop: 'stopped', pause: 'paused', resume: 'resumed', restart: 'restarted' }[what]}.`);
       break;
     case 'also': askAndSend(what, s, a.users.map((u) => find(u) ?? { id: u, name: u }).sort((x, y) => x.name.localeCompare(y.name)), undefined, true); break;
@@ -721,7 +734,7 @@ function onChanges(entries) {
 
 // ---- Snapshots ----
 /** The snapshot that is open for comparing, and the services ticked in it, by name in small letters. `waiting` is the one asked for. */
-const snap = { open: null, waiting: '', saving: false, ticked: new Set() };
+const snap = { open: null, waiting: '', saving: '', count: 0, ticked: new Set() };
 const shotName = (s) => s.name ?? 'Before changes';
 function snapHome() {
   snap.open = null; snap.waiting = ''; snap.ticked.clear();
@@ -735,14 +748,15 @@ $('snap-back').onclick = () => { snapHome(); $('snap-name').focus({ focusVisible
 function saveSnapshot() {
   const name = $('snap-name').value.trim();
   $('snap-why').textContent = name ? '' : 'Type a name first.';
-  if (name) { snap.saving = true; tell('save_snapshot', { name }); }
+  if (name) { snap.saving = name; tell('save_snapshot', { name }); }
 }
 $('snap-save').onclick = saveSnapshot;
 $('snap-name').onkeydown = (e) => { if (e.key === 'Enter' && !e.repeat) saveSnapshot(); };
 $('snap-name').oninput = () => { $('snap-why').textContent = ''; };
 function onSnapshots(list) {
-  // No list comes if saving did not work, so the name stays then.
-  if (snap.saving) { snap.saving = false; $('snap-name').value = ''; }
+  // The list is longer only if saving worked. Otherwise the name stays.
+  if (list.length > snap.count && $('snap-name').value.trim() === snap.saving) $('snap-name').value = '';
+  snap.count = list.length;
   $('no-snapshots').hidden = list.length > 0;
   $('snap-list').replaceChildren(...list.map((s) => {
     const name = shotName(s), when = new Date(s.time * 1000).toLocaleString();
@@ -801,7 +815,7 @@ function restore(list) {
   if (batch) { notify('The app is still working on the last group.'); return; }
   const q = Actions.restoreQuestion(list, { users: usersOf, guard: GUARD, label: startLabel });
   // `seen` is what the person saw here. The part with admin rights refuses if it is something else by then.
-  const parts = list.map(({ s, was: to }) => ({ s, count: 1, ready: (now) => same(startOf(now), to) || (isBusy(now) ? 'It is still busy with something else.' : ''), message: { do: 'startup', id: s.id, to, seen: startOf(s), sure: q.strong } }));
+  const parts = list.map(({ s, was: to }) => ({ s, covers: [s], ready: (now) => same(startOf(now), to) || (isBusy(now) ? 'It is still busy with something else.' : ''), message: { do: 'startup', id: s.id, to, seen: startOf(s), sure: q.strong } }));
   ask(GROUP, q, () => { $('snapshots').close(); startBatch(parts, 'Restoring', 'restored'); });
 }
 
@@ -922,7 +936,7 @@ addEventListener('keydown', (e) => {
   if (e.ctrlKey) {
     if (key === 'f') { e.preventDefault(); $('search').focus(); $('search').select(); }
     if (key === ',') { e.preventDefault(); openSettings(); }
-    if (key === 'a' && e.target === $('rows') && shown.length) { e.preventDefault(); if (!shown.includes(chosen)) lead(shown[0]); select([...shown]); drawDetails(true); drawActions(); }
+    if (key === 'a' && e.target === $('rows') && shown.length) { e.preventDefault(); if (!shown.includes(chosen)) lead(shown[0]); select([...shown]); drawDetails(true); drawActions(); readErrors(); }
     return;
   }
   const typing = e.target === $('search');

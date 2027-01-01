@@ -45,16 +45,18 @@ const Actions = (() => {
     const steps = [];
     for (const { s, all } of fit) {
       const first = act === 'restart' && steps.find((x) => x.also.includes(s.id));
-      if (first) first.count++; else steps.push({ s, count: 1, also: ends ? all.filter((u) => u.state !== 'Stopped').map((u) => u.id) : [] });
+      if (first) first.covers.push(s); else steps.push({ s, covers: [s], also: ends ? all.filter((u) => u.state !== 'Stopped').map((u) => u.id) : [] });
     }
     if (!fit.length) return { steps, left, question: null };
     const mine = picked.filter((s) => fit.some((x) => x.s === s)), others = ends ? [...new Set(fit.flatMap((x) => x.all))].filter((u) => u.state !== 'Stopped' && !mine.includes(u)) : [];
     const bad = ends ? [...new Set([...mine, ...others].map((h) => guard[h.id.toLowerCase()]).filter(Boolean))] : [];
+    const out = left.filter(({ s }) => !others.includes(s)), stuck = others.map((u) => [u, fits(u, busy(u)).stop]).filter(([u, why]) => why && left.some((x) => x.s === u)).map(([u]) => u.name);
     const one = others.length === 1, verb = VERBS[act], low = verb.toLowerCase();
     return { steps, left, question: {
       title: `${verb} ${many(mine.length)}?`,
       text: [...bad, others.length && `${others.length} other running ${one ? 'service needs' : 'services need'} them and ${low}${one ? 's' : ''} too.`,
-        left.length && `${many(left.length, 'selected service')} ${left.length === 1 ? 'is' : 'are'} left out, because this is not possible there.`].filter(Boolean).join(' '),
+        stuck.length && `Windows does not allow stopping ${stuck.join(', ')}, so this may fail.`,
+        out.length && `${many(out.length, 'selected service')} ${out.length === 1 ? 'is' : 'are'} left out, because this is not possible there.`].filter(Boolean).join(' '),
       list: [...mine.map((s) => s.name), ...others.map((u) => `${u.name} (${act === 'restart' && u.start === 'Disabled' ? 'disabled, will not start again' : 'needs one of them'})`)],
       yes: others.length ? `${verb} all ${mine.length + others.length}` : `${verb} ${mine.length}`, strong: bad.length > 0,
     } };
@@ -66,8 +68,8 @@ const Actions = (() => {
     const hit = [...new Set(off.flatMap(users))].filter((u) => u.start !== 'Disabled' && !off.some((s) => s.id === u.id));
     return {
       title: `Restore ${many(changes.length, 'startup type')}?`,
-      text: [...bad, hit.length && `${many(hit.length, 'other service')} ${hit.length === 1 ? 'needs' : 'need'} them and will not start any more: ${hit.map((u) => u.name).join(', ')}.`].filter(Boolean).join(' '),
-      list: changes.map(({ s, was }) => `${s.name}: ${label(s)} to ${label(was)}`), yes: `Restore ${changes.length}`, strong: bad.length > 0,
+      text: [...bad, hit.length && `${many(hit.length, 'other service')} ${hit.length === 1 ? 'needs' : 'need'} them and will not start any more.`].filter(Boolean).join(' '),
+      list: changes.map(({ s, was }) => `${s.name}: ${label(s)} to ${label(was)}`).concat(hit.map((u) => `${u.name} (will not start any more)`)), yes: `Restore ${changes.length}`, strong: bad.length > 0,
     };
   }
   return { fits, question, plan, restoreQuestion, many };

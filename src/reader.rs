@@ -288,7 +288,10 @@ pub fn details(services: &[Service]) -> HashMap<String, Detail> {
     })
 }
 fn detail(manager: Option<&Handle>, s: &Service, makers: &mut HashMap<String, Option<String>>) -> Detail {
-    let file = service_dll(&s.id).unwrap_or_else(|| program(&s.path));
+    let program = program(&s.path);
+    // Any service can have a ServiceDll in its settings. It means something only to these programs of Windows.
+    let host = ["svchost.exe", "lsass.exe"].iter().any(|h| program.eq_ignore_ascii_case(&system(h)));
+    let file = host.then(|| service_dll(&s.id, s.per_user)).flatten().unwrap_or(program);
     let maker = makers.entry(file.to_lowercase()).or_insert_with(|| company(&file)).clone();
     let mut out = Detail { file, maker, ..Default::default() };
     let key = key(&s.id);
@@ -303,21 +306,42 @@ fn detail(manager: Option<&Handle>, s: &Service, makers: &mut HashMap<String, Op
     out
 }
 /// Services inside svchost.exe live in a DLL of their own. That file says who made them.
-fn service_dll(id: &str) -> Option<String> {
+fn service_dll(id: &str, per_user: bool) -> Option<String> {
     // Usually under Parameters. Some have it directly under their own key.
     let read = |id: &str| registry_text(&HSTRING::from(format!("{}\\Parameters", key(id))), "ServiceDll").or_else(|| registry_text(&key(id), "ServiceDll"));
-    read(id).or_else(|| template(id).and_then(read))
+    read(id).or_else(|| template(id).filter(|_| per_user).and_then(read)).map(|file| plain(&file))
 }
-/// The program in a command line such as `"C:\a b\c.exe" -k x`.
+/// A file in the System32 folder.
+pub fn system(name: &str) -> String { format!(r"{}\System32\{name}", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())) }
+/// The same path without "..", "/" and the like, so that it says plainly which file it is. Opens nothing.
+fn plain(path: &str) -> String {
+    if path.is_empty() { return String::new(); }
+    let whole = path.starts_with(['\\', '/']) || path.as_bytes().get(1) == Some(&b':');
+    let path = if whole { path.to_string() } else { system(path) };
+    std::path::absolute(&path).ok().and_then(|p| p.to_str().map(String::from)).unwrap_or(path)
+}
+/// The program in a command line such as `"C:\a b\c.exe" -k x`: the file that Windows would start.
 pub fn program(command: &str) -> String {
-    let command = command.trim().trim_start_matches(r"\??\");
-    if let Some(rest) = command.strip_prefix('"') { return rest.split('"').next().unwrap_or("").into(); }
-    let end = command.to_ascii_lowercase().find(".exe").map_or(command.len(), |at| at + 4);
-    let file = &command[..end];
-    match file.strip_prefix(r"\SystemRoot\") {
-        Some(rest) => format!(r"{}\{rest}", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())),
-        None => file.into(),
+    let command = command.trim();
+    let mut command = command.strip_prefix(r"\??\").unwrap_or(command).to_string();
+    if let Some(rest) = command.strip_prefix(r"\SystemRoot\") { command = format!(r"{}\{rest}", std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())); }
+    let quoted = command.strip_prefix('"').map(|rest| rest.split('"').next().unwrap_or("").to_string());
+    // Without quotes every space may be the end of the name, and Windows takes the first that exists.
+    let ends: Vec<&str> = match &quoted {
+        Some(name) => vec![name],
+        None => command.match_indices([' ', '\t']).map(|(at, _)| &command[..at]).chain([command.as_str()]).collect(),
+    };
+    // Looking for a file on another computer would use the network.
+    if !(ends[0].starts_with(r"\\") || ends[0].starts_with("//")) {
+        for name in &ends {
+            let file = plain(name);
+            if std::path::Path::new(&file).is_file() { return file; }
+            let longer = format!("{file}.exe");
+            if !file.rsplit('\\').next().unwrap_or("").contains('.') && std::path::Path::new(&longer).is_file() { return longer; }
+        }
     }
+    // Nothing is there. The likely name is good enough to say so.
+    plain(ends.iter().find(|n| n.to_ascii_lowercase().ends_with(".exe")).unwrap_or(ends.last().unwrap_or(&"")))
 }
 /// Text inside a block of data, never past its end. The length comes from a file, so it is not trusted.
 fn text_within(data: &[u16], at: *const u16, length: usize) -> Option<String> {
@@ -327,6 +351,8 @@ fn text_within(data: &[u16], at: *const u16, length: usize) -> Option<String> {
 }
 /// The company written in the file. This is a label, not proof: only a signature check would be proof.
 fn company(file: &str) -> Option<String> {
+    // Opening a file on another computer would use the network and send this person's sign-in there.
+    if file.starts_with(['\\', '/']) { return None; }
     let name = HSTRING::from(file);
     let size = unsafe { GetFileVersionInfoSizeW(&name, None) };
     if size == 0 { return None; }
@@ -352,7 +378,38 @@ mod tests {
     fn a_dll_named_outside_parameters_is_found() {
         // DoSvc of Windows 11 keeps it directly under its own key.
         if registry_text(&key("DoSvc"), "ServiceDll").is_none() { return; }
-        assert!(service_dll("DoSvc").is_some_and(|f| f.to_lowercase().ends_with("dosvc.dll")));
+        assert!(service_dll("DoSvc", false).is_some_and(|f| f.to_lowercase().ends_with("dosvc.dll")));
+    }
+    /// The file whose signature stands for a service with this name and command.
+    fn judged(id: &str, path: &str, per_user: bool) -> String {
+        detail(None, &Service { id: id.into(), path: path.into(), per_user, ..Default::default() }, &mut HashMap::new()).file.to_lowercase()
+    }
+    #[test]
+    fn a_dll_counts_only_for_the_hosts_of_windows_that_load_it() {
+        let (host, lsass) = (system("svchost.exe"), system("lsass.exe"));
+        assert!(judged("Dhcp", &format!("{host} -k LocalServiceNetworkRestricted -p"), false).ends_with(r"\dhcpcore.dll"));
+        assert!(judged("KeyIso", &lsass, false).ends_with(r"\keyiso.dll"));
+        for other in [r"C:\x\evil.exe", r"C:\x\svchost.exe", r"C:\Windows\System32\svchost.exe\..\evil.exe"] { assert!(judged("Dhcp", other, false).ends_with(if other.ends_with("svchost.exe") { r"c:\x\svchost.exe" } else { r"\evil.exe" }), "{other}"); }
+    }
+    #[test]
+    fn only_real_copies_for_a_user_take_the_dll_of_their_template() {
+        let host = format!("{} -k UnistackSvcGroup", system("svchost.exe"));
+        assert!(judged("CDPUserSvc_1a2b3", &host, true).ends_with(r"\cdpusersvc.dll"));
+        assert!(judged("CDPUserSvc_dead", &host, false).ends_with(r"\svchost.exe"));
+    }
+    #[test]
+    fn the_program_is_the_one_that_windows_starts() {
+        let dir = std::env::temp_dir().join(format!("services-program-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("a b.exe")).unwrap();
+        for f in ["a b.exe\\c.exe", "real.exe", "plain", "plain.exe", "first.exe", "first two.exe"] { std::fs::write(dir.join(f), "x").unwrap(); }
+        let d = dir.to_str().unwrap();
+        for (command, file) in [
+            (format!(r"{d}\a b.exe\c.exe -k"), r"a b.exe\c.exe"), (format!(r"{d}\first two.exe /x"), "first.exe"), // Windows takes the first that exists
+            (format!(r"{d}\plain"), "plain"), (format!(r#""{d}\plain" /x"#), "plain"), (format!(r"{d}\first two"), "first.exe"), (format!(r#""{d}\real""#), "real.exe"), (format!(r#""{d}\first two.exe" /x"#), "first two.exe"),
+            (format!(r"{d}\real.exe\..\first.exe"), "first.exe"), (format!(r#""{d}\real.exe\..\first.exe""#), "first.exe"), (format!("{d}/real.exe\t/x"), "real.exe"),
+        ] { assert_eq!(program(&command), format!(r"{d}\{file}"), "{command}"); }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(program("spoolsv.exe"), system("spoolsv.exe"), "without a folder it is looked for in System32");
     }
     #[test]
     fn programs_are_found_in_command_lines() {

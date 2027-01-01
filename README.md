@@ -21,7 +21,7 @@ A fast Windows services manager with search. Built with Rust and WebView2.
 - **Export** the list as CSV or text.
 - **Light and dark themes** with six accent colors, or one of your own.
 
-"Not from Microsoft" goes by the digital signature of each file, not by the company name written in it, which anybody can fake. Drivers that Microsoft signs for other companies count as not from Microsoft. So do files whose signature cannot be checked: a few services run inside `svchost.exe`, and Windows does not say from which file. The check uses no network, so it does not notice a certificate that was withdrawn.
+"Not from Microsoft" goes by the digital signature of each file, not by the company name written in it, which anybody can fake. Drivers that Microsoft signs for other companies count as not from Microsoft. So do files whose signature cannot be checked: a few services run inside `svchost.exe`, and Windows does not say from which file. Others start through a program that only runs another file, such as `cmd.exe` or `rundll32.exe`. The app knows the usual ones, not every one there is. The check uses no network, so it does not notice a certificate that was withdrawn.
 
 Needs 64-bit Windows 10 or 11 and the Microsoft WebView2 Runtime, which Windows 11 includes. Settings are kept in `%LOCALAPPDATA%\ServicesApp`. Nothing is sent anywhere.
 

@@ -23,6 +23,8 @@ pub enum Signature {
     Missing,
     /// Runs in svchost.exe, and Windows does not say which file it loads there.
     Hidden,
+    /// A program of Windows that only runs another file, such as cmd.exe. Its signature says nothing about that file.
+    Runner,
     Unknown,
 }
 impl Signature {
@@ -30,7 +32,7 @@ impl Signature {
         let state = match self {
             Signature::Valid { signer, microsoft } => return json!({ "state": "valid", "signer": signer, "microsoft": microsoft }),
             Signature::Unsigned => "unsigned", Signature::Broken => "broken", Signature::Unproven => "unproven",
-            Signature::Missing => "missing", Signature::Hidden => "hidden", Signature::Unknown => "unknown",
+            Signature::Missing => "missing", Signature::Hidden => "hidden", Signature::Runner => "runner", Signature::Unknown => "unknown",
         };
         json!({ "state": state, "microsoft": false })
     }
@@ -38,12 +40,22 @@ impl Signature {
 /// Microsoft also signs drivers that other companies make, under other names. Those do not count.
 fn is_microsoft(signer: &str) -> bool { ["Microsoft Windows", "Microsoft Corporation", "Microsoft Windows Publisher"].contains(&signer) }
 
-/// Checks the signature inside the file. Most files of Windows have none, and are listed in a signed catalog instead.
+const RUNNERS: [&str; 9] = ["cmd.exe", "rundll32.exe", "regsvr32.exe", "dllhost.exe", "powershell.exe", "pwsh.exe", "wscript.exe", "cscript.exe", "mshta.exe"];
+
+/// Who signed this file, if that says who made the service.
 pub fn check(file: &str) -> Signature {
-    if file.is_empty() { return Signature::Missing; }
+    let name = file.rsplit(['\\', '/']).next().unwrap_or("");
+    match proven(file) {
+        Signature::Valid { microsoft: true, .. } if RUNNERS.iter().any(|r| name.eq_ignore_ascii_case(r)) => Signature::Runner,
+        other => other,
+    }
+}
+/// Checks the signature inside the file. Most files of Windows have none, and are listed in a signed catalog instead.
+fn proven(file: &str) -> Signature {
+    if file.is_empty() { return Signature::Unknown; }
     // Opening a file on another computer would use the network and send this person's sign-in there.
     if file.starts_with(['\\', '/']) { return Signature::Unknown; }
-    if file.rsplit(['\\', '/']).next().is_some_and(|n| n.eq_ignore_ascii_case("svchost.exe")) { return Signature::Hidden; }
+    if ["System32", "SysWOW64"].iter().any(|d| file.eq_ignore_ascii_case(&crate::reader::system("svchost.exe").replace("System32", d))) { return Signature::Hidden; }
     let open = match std::fs::File::open(file) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Signature::Missing,
@@ -220,10 +232,28 @@ mod tests {
     fn what_cannot_be_proven_says_why() {
         assert_eq!(check(std::env::current_exe().unwrap().to_str().unwrap()), Signature::Unsigned);
         assert_eq!(check(&windows("no-such-file.exe")), Signature::Missing);
-        assert_eq!(check(""), Signature::Missing);
+        assert_eq!(check(""), Signature::Unknown, "the path could not be read");
         assert_eq!(check(&windows("svchost.exe")), Signature::Hidden);
         assert_eq!(check(&windows("SVCHOST.EXE")), Signature::Hidden);
         assert_eq!(check(&windows("drivers")), Signature::Unknown, "a folder");
+    }
+    #[test]
+    fn only_the_real_svchost_hides_its_file() {
+        let copy = Copy::changed(&windows("spoolsv.exe"), "x");
+        let dir = std::env::temp_dir().join(format!("services-host-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join("svchost.exe");
+        std::fs::copy(&copy.0, &fake).unwrap();
+        let got = check(fake.to_str().unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!matches!(got, Signature::Hidden | Signature::Valid { .. }), "{got:?}");
+    }
+    #[test]
+    fn programs_of_windows_that_run_other_files_prove_nothing_about_those() {
+        for host in ["cmd.exe", "RUNDLL32.exe", "dllhost.exe", r"WindowsPowerShell\v1.0\powershell.exe"] {
+            let s = check(&windows(host));
+            assert_eq!((&s, &s.to_json()["microsoft"]), (&Signature::Runner, &json!(false)), "{host}");
+        }
     }
     #[test]
     fn a_file_on_another_computer_is_not_opened() {

@@ -233,6 +233,24 @@ check('removed or already there', (await sent()).map((m) => m.id), ['Base']); aw
 check('is not a failure of the others', (await summary())?.slice(0, 2), ['2 of 3 services stopped', ['</script><img src=x onerror=alert(1)>: This service no longer exists.']]); await js('$("ask-yes").click()'); await sleep(50);
 await fresh(); await sent(); await batch('restart', 'Nerve', 'Base'); await answer('Base', 'restart', { kind: 'done' }); await answer('Nerve', 'restart', { kind: 'done' });
 check('if all went well, a note is enough', [await note(), await summary()], ['2 services restarted.', null]);
+await fresh(); await sent(); await batch('restart', 'Base', 'User', 'Far'); await js('$("search").focus()'); await answer('Base', 'restart', { kind: 'failed', text: 'Far did not start.', stopped: ['Far'] });
+check('a group restart blames only who is still stopped', (await summary())?.slice(0, 2), ['2 of 3 services restarted', ['Far: Far did not start.']]);
+await press(' '); await press('Enter'); check('typing does not close what came by itself', (await summary())?.[0], '2 of 3 services restarted'); await js('$("ask-yes").click()'); await sleep(50);
+await fresh(); await sent(); await batch('restart', 'Base', 'User', 'Far'); await answer('Base', 'restart', { kind: 'failed', text: 'It did not stop.', stopped: [] });
+check('if nothing restarted, all are named', (await summary())?.slice(0, 2), ['0 of 3 services restarted', ['Base: It did not stop.', 'User: Not restarted, because it goes with Base.', 'Far: Not restarted, because it goes with Base.']]); await js('$("ask-yes").click()'); await sleep(50);
+await fresh(); await sent(); await js('for (const id of ["Base", "Far"]) Object.assign(find(id), { state: "Stopped", pid: 0 })'); await batch('start', 'Base', 'Far'); await answer('Base', 'start', { kind: 'done', exit: 0 }); await answer('Far', 'start', { kind: 'done' });
+check('one that ended by itself is named', (await summary())?.slice(0, 2), ['1 of 2 services started', ['Base: It started and ended again by itself. Some services do that when there is nothing to do.']]); await js('$("ask-yes").click()'); await sleep(50);
+await fresh(); await js('document.querySelector("[data-view=running]").click()'); await click('Base'); await click('Nerve', { ctrlKey: true });
+await call('onChange', { changed: ['Base', 'Nerve'].map((id) => ({ id, state: 'Stopped', pid: 0, can_stop: false, can_pause: false })), removed: [] }); await sent();
+await js('$("act-start").click()'); check('a group that went out of sight is not acted on', [await sent(), await js('chosen')], [[], null]);
+await fresh(); await click('Base'); await js('$("search").value = "idle"; $("search").oninput()'); await click('Idle', { ctrlKey: true }); await js('$("search").value = ""; $("search").oninput()');
+check('Ctrl+click adds nothing that is hidden', await selected(), ['Idle']);
+await fresh(); await click('Base'); await click('Far', { ctrlKey: true }); await sleep(260); await js('sent.length = 0'); await call('onChange', { changed: [], removed: ['Far'] }); await sleep(260); check('the one that stays gets its errors', await askedFor(), ['Base']);
+await js('$("search").value = "idle"; $("search").oninput(); $("rows").focus(); sent.length = 0; $("rows").dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true }))'); await sleep(260); check('so does Ctrl+A with only one', await askedFor(), ['Idle']);
+await cdp('Emulation.setDeviceMetricsOverride', { width: 900, height: 560, deviceScaleFactor: 1, mobile: false });
+await js('ask(GROUP, { title: "T", text: "The network may stop working. " + "x ".repeat(6000), list: Array(300).fill("y"), yes: "Yes" }, () => {})');
+check('a long question stays inside the window', await js('(() => { const t = $("ask-title").getBoundingClientRect(), y = $("ask-yes").getBoundingClientRect(); return t.top >= 0 && y.bottom <= innerHeight && $("ask-text").scrollHeight > $("ask-text").clientHeight; })()'), true);
+await js('$("ask").close()'); await cdp('Emulation.clearDeviceMetricsOverride');
 await fresh(); await sent();
 
 // ---- Snapshots ----
@@ -270,6 +288,8 @@ await js('$("snap-list").querySelector("[data-compare]").click()'); await sent()
 check('a late answer does not open it again', await js('[$("snap-compare").hidden, $("snap-home").hidden]'), [true, false]);
 await js('$("snap-list").querySelector("[data-compare]").click()'); await call('onSnapshot', { key: 'saved-1.json', services: { Base: was('Manual') } });
 check('no difference is said', await js('$("snap-same").textContent'), 'Every startup type is the same as then.');
+await js('$("snap-back").click(); $("snap-name").value = "First"; $("snap-save").click()'); await js('$("snap-name").value = "Second"'); await call('onSnapshots', [MINE]);
+check('a name typed after another save stays', await js('$("snap-name").value'), 'Second');
 await js('$("close-snapshots").click()'); await fresh(); await sent();
 
 // ---- Start with parameters ----

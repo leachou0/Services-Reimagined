@@ -60,7 +60,7 @@ fn scan(mut visit: impl FnMut(Found, &Handle) -> bool) -> Result<(), String> {
                     })
                 }).flatten() else { continue };
                 values(&parts, entry, &mut buffer, |v| for v in v {
-                    if v.Type == EvtVarTypeString.0 as u32 { found.values.push(v.Anonymous.StringVal.to_hstring().to_string_lossy()); }
+                    if v.Type == EvtVarTypeString.0 as u32 && !v.Anonymous.StringVal.is_null() { found.values.push(v.Anonymous.StringVal.to_hstring().to_string_lossy()); }
                     else if v.Type == EvtVarTypeBinary.0 as u32 && !v.Anonymous.BinaryVal.is_null() { found.id = name_in(std::slice::from_raw_parts(v.Anonymous.BinaryVal, v.Count as usize)); }
                 });
                 if !visit(found, entry) { return Ok(()); }
