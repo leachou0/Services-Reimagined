@@ -13,7 +13,7 @@ A fast Windows services manager with search. Built with Rust and WebView2.
 - **Live:** changes appear within about a second. F5 reads everything again.
 - **Right-click:** copy the name or path, or open the file's folder.
 - **Export** the list as CSV or text.
-- **Light and dark themes** with six accent colors.
+- **Light and dark themes** with six accent colors, or one of your own.
 
 "Not from Microsoft" goes by the company name written in each file. That name can be missing or wrong.
 

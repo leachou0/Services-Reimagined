@@ -63,10 +63,40 @@
 <div id="exports" class="menu" role="menu" popover aria-label="Export"></div>
 <div id="note" role="alert" popover="manual"></div>
 <dialog id="settings" aria-labelledby="settings-title">
-  <header><h1 id="settings-title">Settings</h1><button id="close-settings" class="tool" aria-label="Close settings"><svg data-icon="x"></svg></button></header>
-  <fieldset id="modes"><legend>Theme</legend></fieldset>
-  <fieldset id="accents"><legend>Accent color</legend></fieldset>
-  <p>Changes apply right away.</p>
+  <header><svg data-icon="gear"></svg><h1 id="settings-title">Settings</h1>
+    <button id="close-settings" class="tool" aria-label="Close settings"><svg data-icon="x"></svg></button></header>
+  <nav aria-label="Settings">
+    <div class="folder"><button data-page="appearance" autofocus aria-current="true"><svg data-icon="sun"></svg><b>Appearance</b></button></div>
+    <div class="folder"><button data-page="keyboard" aria-current="false"><svg data-icon="keyboard"></svg><b>Keyboard</b></button></div>
+    <div class="folder"><button data-page="apps" aria-current="false"><svg data-icon="apps"></svg><b>Other apps</b></button></div>
+    <div class="folder last"><button data-page="about" aria-current="false"><svg data-icon="info"></svg><b>About</b></button></div>
+  </nav>
+  <section class="page" id="page-appearance">
+    <h1>Appearance</h1><p>Changes apply right away.</p>
+    <fieldset><legend>Theme</legend><div class="box" id="modes"></div></fieldset>
+    <fieldset><legend>Accent color</legend><div class="box" id="accents"></div></fieldset>
+  </section>
+  <section class="page" id="page-keyboard" hidden>
+    <h1>Keyboard</h1><p>These work in the main window.</p>
+    <dl class="box keys">
+      <div><dt>Search</dt><dd><kbd>Ctrl</kbd><kbd>F</kbd></dd></div>
+      <div><dt>Clear the search</dt><dd><kbd>Esc</kbd></dd></div>
+      <div><dt>Move through the list</dt><dd><kbd>↑</kbd><kbd>↓</kbd></dd></div>
+      <div><dt>First or last service</dt><dd><kbd>Home</kbd><kbd>End</kbd></dd></div>
+      <div><dt>Menu of the chosen service</dt><dd><kbd>Shift</kbd><kbd>F10</kbd></dd></div>
+      <div><dt>Read everything again</dt><dd><kbd>F5</kbd></dd></div>
+      <div><dt>Open settings</dt><dd><kbd>Ctrl</kbd><kbd>,</kbd></dd></div>
+    </dl>
+  </section>
+  <section class="page" id="page-apps" hidden>
+    <h1>Other apps</h1><p>More from Mei. Free and open source.</p>
+    <div id="apps"></div>
+  </section>
+  <section class="page" id="page-about" hidden>
+    <h1>by Mei</h1>
+    <a id="author" href="https://guns.lol/leachou0" title="Opens in your browser">https://guns.lol/leachou0</a>
+    <p>Services %%VERSION%%</p>
+  </section>
 </dialog>
 <dialog id="changes" aria-labelledby="changes-title">
   <header><h1 id="changes-title">Changes</h1><button id="close-changes" class="tool" aria-label="Close changes"><svg data-icon="x"></svg></button></header>

@@ -21,6 +21,7 @@ pub fn page(list: &Result<Vec<Service>, String>, nonce: &str) -> String {
         .replace("%%THEME%%", include_str!("../ui/theme.js"))
         .replace("%%APP%%", concat!(include_str!("../ui/model.js"), include_str!("../ui/actions.js"), include_str!("../ui/app.js")))
         .replace("%%GUARD%%", &crate::guard::to_json().to_string())
+        .replace("%%VERSION%%", env!("CARGO_PKG_VERSION"))
         .replace("%%NONCE%%", nonce)
         .replacen("%%LIST%%", &list, 1) // last, so service text is never searched
 }

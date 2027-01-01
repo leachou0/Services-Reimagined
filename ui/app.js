@@ -13,6 +13,10 @@ const ICONS = {
   restart: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.300L20 9.300M20 4.500v4.800h-4.800"/>', save: '<path d="M12 4v11m-5-5 5 5 5-5M4 20h16"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>', minus: '<path d="M5 12h14"/>', x: '<path d="m6 6 12 12M18 6 6 18"/>', square: '<rect x="5" y="5" width="14" height="14" rx="1.5"/>',
   again: '<path d="M4.500 12a7.500 7.500 0 0 1 13-5.100L19.500 9M19.500 4.500V9H15M19.500 12a7.500 7.500 0 0 1-13 5.100L4.500 15M4.500 19.500V15H9"/>', more: '<path d="M5.500 12h.1M12 12h.1M18.500 12h.1" stroke-width="3"/>', changes: '<path d="M4 12a8 8 0 1 0 2.400-5.700L4 8.500M4 4v4.500h4.500M12 8v4.500l3 1.800"/>',
+  gear: '<path d="M12.2 2h-.4a2 2 0 0 0-2 2v.2a2 2 0 0 1-1 1.7l-.4.3a2 2 0 0 1-2 0l-.2-.1a2 2 0 0 0-2.7.7l-.2.4a2 2 0 0 0 .7 2.7l.2.1a2 2 0 0 1 1 1.7v.5a2 2 0 0 1-1 1.8l-.2.1a2 2 0 0 0-.7 2.7l.2.4a2 2 0 0 0 2.7.7l.2-.1a2 2 0 0 1 2 0l.4.3a2 2 0 0 1 1 1.7v.2a2 2 0 0 0 2 2h.4a2 2 0 0 0 2-2v-.2a2 2 0 0 1 1-1.7l.4-.3a2 2 0 0 1 2 0l.2.1a2 2 0 0 0 2.7-.7l.2-.4a2 2 0 0 0-.7-2.7l-.2-.1a2 2 0 0 1-1-1.8v-.5a2 2 0 0 1 1-1.7l.2-.1a2 2 0 0 0 .7-2.7l-.2-.4a2 2 0 0 0-2.7-.7l-.2.1a2 2 0 0 1-2 0l-.4-.3a2 2 0 0 1-1-1.7V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>', check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v1.5m0 15V21m9-9h-1.5m-15 0H3m15.4-6.4-1.1 1.1M6.7 17.3l-1.1 1.1m12.8 0-1.1-1.1M6.7 6.7 5.6 5.6"/>', keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01m3.65 0h.01m3.65 0h.01m3.65 0h.01M8 14h8"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8.2v.1"/>', apps: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
+  cards: '<rect x="8" y="3" width="12" height="15" rx="2"/><path d="m5 7-1.3.4a2 2 0 0 0-1.3 2.5l3 9.3a2 2 0 0 0 2.5 1.3L14 18.6"/>',
   down: '<path d="m6 9 6 6 6-6"/>', settings: '<circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/><path d="M10.5 7H20M4 7h1.5M4 17h9.5m5 0H20"/>',
 };
 const paint = (svg, name) => { svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); svg.innerHTML = ICONS[name]; return svg; };
@@ -29,20 +33,23 @@ const chips = new Set(), sort = { by: 'name', down: false };
 const find = (id) => byId.get(id.toLowerCase());
 
 // ---- Left column, filters, column heads ----
-/** The moving highlight from Tinderust's left column. */
-const drop = el('div', { className: 'flow still' });
-document.querySelector('aside nav').prepend(drop);
-let at = null;
-function glide(row) {
-  const end = drop.parentNode.lastElementChild, tall = end.offsetTop + end.offsetHeight, top = row.offsetTop;
-  drop.classList.toggle('still', at === null || at === top);
-  drop.classList.toggle('up', top < at);
-  drop.style.setProperty('--tall', `${tall}px`);
-  drop.style.setProperty('--from', `${top}px`);
-  drop.style.setProperty('--to', `${tall - top - row.offsetHeight}px`);
-  drop.classList.add('on');
-  at = top;
+/** The moving highlight from Tinderust. Gives a function that moves it to a row, at once if `jump`. */
+function makeFlow(list) {
+  const drop = el('div', { className: 'flow still' });
+  list.prepend(drop);
+  let at = null;
+  return (row, jump) => {
+    const end = list.lastElementChild, tall = end.offsetTop + end.offsetHeight, top = row.offsetTop;
+    drop.classList.toggle('still', jump || at === null || at === top);
+    drop.classList.toggle('up', top < at);
+    drop.style.setProperty('--tall', `${tall}px`);
+    drop.style.setProperty('--from', `${top}px`);
+    drop.style.setProperty('--to', `${tall - top - row.offsetHeight}px`);
+    drop.classList.add('on');
+    at = top;
+  };
 }
+const glide = makeFlow(document.querySelector('aside nav'));
 for (const [key, label] of Object.entries(VIEW_NAMES)) {
   const button = el('button', { onclick: () => { view = key; draw(true); } }, icon(key), el('b', { textContent: label }), el('i'));
   button.dataset.view = key;
@@ -418,19 +425,61 @@ $('export').onclick = () => {
 $('exports').addEventListener('toggle', (e) => $('export').setAttribute('aria-expanded', e.newState === 'open'));
 
 // ---- Settings ----
-function options(box, name, entries, current, change) {
-  box.append(...Object.entries(entries).map(([value, entry]) => {
-    const [label, shade] = [entry].flat(), dot = shade ? [el('i')] : [];
-    if (shade) dot[0].style.background = shade;
-    return el('label', {}, el('input', { type: 'radio', name, value, checked: value === current, onchange: () => { change(value); applyLook(); try { localStorage.setItem('look', JSON.stringify(look)); } catch {} } }), ...dot, label);
-  }));
+const settings = $('settings'), pageFlow = makeFlow(settings.querySelector('nav')), calm = matchMedia('(prefers-reduced-motion: reduce)');
+function openSettings() {
+  if (settings.open) return;
+  settings.showModal();
+  const current = settings.querySelector('nav [aria-current=true]');
+  pageFlow(current.parentElement, true);
+  current.focus({ focusVisible: false });
 }
-options($('modes'), 'mode', MODES, look.mode, (v) => { look.mode = v; });
-options($('accents'), 'accent', ACCENTS, look.accent, (v) => { look.accent = v; });
-const openSettings = () => { if ($('settings').open) return; $('settings').showModal(); $('modes').querySelector(':checked').focus(); };
 $('open-settings').onclick = openSettings;
-$('close-settings').onclick = () => $('settings').close();
-$('settings').onclick = (e) => { if (e.target === $('settings')) { const b = $('settings').getBoundingClientRect(); if (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom) $('settings').close(); } };
+$('close-settings').onclick = () => settings.close();
+// Only a press that starts on the dimmed area closes it, so a drag that ends there does not.
+settings.onpointerdown = (e) => {
+  const b = settings.getBoundingClientRect();
+  if (e.target === settings && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)) settings.close();
+};
+for (const button of settings.querySelectorAll('[data-page]')) button.onclick = () => {
+  for (const b of settings.querySelectorAll('[data-page]')) {
+    b.setAttribute('aria-current', String(b === button));
+    $(`page-${b.dataset.page}`).hidden = b !== button;
+  }
+  pageFlow(button.parentElement);
+};
+/** Changes the look and remembers it. The whole window fades at once instead of each part on its own. */
+function setLook(change, fade = true) {
+  Object.assign(look, change);
+  try { localStorage.setItem('look', JSON.stringify(look)); } catch {}
+  if (fade && !calm.matches) document.startViewTransition(applyLook).ready.catch(() => {}); else applyLook();
+}
+const miniApp = (theme) => { const node = el('div', { className: 'mini-app' }, el('div'), el('div')); node.dataset.theme = theme; return node; };
+for (const [mode, [label, ...themes]] of Object.entries(MODES)) {
+  $('modes').append(el('label', {}, el('input', { type: 'radio', name: 'mode', checked: look.mode === mode, onchange: () => setLook({ mode }) }), el('div', { className: 'sample' }, ...themes.map(miniApp)), el('span', { textContent: label })));
+}
+for (const [accent, [label, color]] of Object.entries({ ...ACCENTS, custom: ['Custom', look.custom] })) {
+  const dot = el('i', {}, icon('check'));
+  dot.style.setProperty('--dot', color);
+  const radio = el('input', { type: 'radio', name: 'accent', checked: look.accent === accent, onchange: () => setLook({ accent }) });
+  const swatch = el('label', {}, radio, dot, label);
+  if (accent === 'custom') {
+    swatch.className = 'custom';
+    const picker = el('input', { type: 'color', value: color, title: 'Choose a color' });
+    picker.setAttribute('aria-label', 'Choose a custom accent color');
+    picker.onclick = () => { if (!radio.checked) { radio.checked = true; setLook({ accent }); } };
+    picker.oninput = () => { dot.style.setProperty('--dot', picker.value); radio.checked = true; setLook({ accent, custom: picker.value }, false); };
+    swatch.append(picker);
+  }
+  $('accents').append(swatch);
+}
+/** Mei's other apps: icon, name, what it does. The addresses are in shell.rs, under the same key. */
+const APPS = { tinderust: ['cards', 'Tinderust', 'Clean out your folders one swipe at a time. Left deletes, right keeps.'] };
+for (const [what, [sign, name, about]] of Object.entries(APPS)) {
+  const button = el('button', { className: 'chip', textContent: 'View on GitHub', title: 'Opens in your browser', onclick: () => tell('open', { what }) });
+  button.setAttribute('aria-label', `View ${name} on GitHub`);
+  $('apps').append(el('div', { className: 'box app' }, icon(sign), el('div', {}, el('b', { textContent: name }), el('small', { textContent: about })), button));
+}
+$('author').onclick = (e) => { e.preventDefault(); tell('open', { what: 'author' }); };
 
 // ---- Mouse and keys ----
 $('search').oninput = () => draw(true);

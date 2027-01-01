@@ -18,7 +18,7 @@ const on = { state: 'Running', pid: 5, can_stop: true };
 const D = (more) => ({ about: 'Does things.', file: '', maker: 'Acme', triggers: 0, recovery: { reset: 0, actions: [] }, ...more });
 const LIST = [S('Base', on), S('User', { ...on, needs: ['Base'] }), S('Far', { ...on, needs: ['User'] }), S('Idle'), S('Off', { start: 'Disabled' }), S('Nerve', on), S('Mine', { per_user: true }), S('Evil', { ...on, name: '</script><img src=x onerror=alert(1)>' })];
 const html = (list) => {
-  const parts = { STYLE: ui('base.css') + ui('app.css'), THEME: ui('theme.js'), APP: ui('model.js') + ui('actions.js') + ui('app.js'), GUARD: JSON.stringify({ nerve: 'The network may stop working.' }), LIST: JSON.stringify(list).replaceAll('<', '\\u003c') };
+  const parts = { STYLE: ui('base.css') + ui('app.css'), THEME: ui('theme.js'), APP: ui('model.js') + ui('actions.js') + ui('app.js'), VERSION: '9.8.7', GUARD: JSON.stringify({ nerve: 'The network may stop working.' }), LIST: JSON.stringify(list).replaceAll('<', '\\u003c') };
   let out = ui('index.html').replaceAll(' nonce="%%NONCE%%"', '');
   for (const [name, text] of Object.entries(parts)) out = out.replace(`%%${name}%%`, () => text);
   return out;
@@ -208,6 +208,36 @@ if (shots) {
   await pick('Nerve'); await js('$("act-stop").click()'); await shot('light-question'); await js('$("ask-no").click(); look.mode = "dark"; applyLook()');
   for (const [name, width, height, scale] of [['small', 900, 560, 1], ['large', 1280, 840, 2]]) { await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: scale, mobile: false }); await sleep(100); await shot(name); await js('openActions()'); await sleep(250); await shot(name + '-menu'); await js('$("menu").hidePopover()'); }
 }
+
+// ---- Settings ----
+await fresh(); await sent();
+const page = () => js('[...document.querySelectorAll("#settings .page:not([hidden])")].map((p) => p.id).join()');
+const go = (name) => js(`document.querySelector('#settings [data-page=${name}]').click()`);
+await js('$("rows").focus()'); await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: ',', code: 'Comma', windowsVirtualKeyCode: 188, modifiers: 2 }); await sleep(50);
+check('Ctrl+comma opens Settings at Appearance', [await js('$("settings").open'), await page()], [true, 'page-appearance']);
+check('the pages are in order, About last', await js('[...document.querySelectorAll("#settings nav b")].map((b) => b.textContent)'), ['Appearance', 'Keyboard', 'Other apps', 'About']);
+check('About sits at the bottom', await js('(() => { const n = $("settings").querySelector("nav").getBoundingClientRect(), b = document.querySelector("[data-page=about]").getBoundingClientRect(); return n.bottom - b.bottom < 12; })()'));
+await js('document.querySelectorAll("#modes input")[0].click()'); const clicked = Date.now(); // the fade begins with a later frame
+while (await js('document.documentElement.dataset.theme') !== 'light' && Date.now() - clicked < 2000) await sleep(10);
+console.log(`theme changed after ${Date.now() - clicked} ms`);
+check('a theme applies at once and is kept', await js('[document.documentElement.dataset.theme, JSON.parse(localStorage.getItem("look")).mode]'), ['light', 'light']);
+await sleep(300); await shot('settings-light'); await js('document.querySelectorAll("#modes input")[1].click()');
+await js('(() => { const p = document.querySelector("#accents input[type=color]"); p.value = "#12ab34"; p.dispatchEvent(new Event("input")); })()');
+check('a custom color applies', await js('[getComputedStyle(document.documentElement).getPropertyValue("--pick").trim(), document.documentElement.dataset.accent, document.querySelector("#accents .custom input").checked]'), ['#12ab34', 'custom', true]);
+await visit('/'); check('and survives a restart', await js('getComputedStyle(document.documentElement).getPropertyValue("--pick").trim()'), '#12ab34');
+await js('openSettings(); document.querySelector("#accents input").click()'); await sleep(300); await shot('settings');
+await go('keyboard'); check('one page at a time', await page(), 'page-keyboard'); await sleep(300); await shot('settings-keyboard');
+await go('apps'); await sleep(300); await shot('settings-apps'); await sent();
+check('Tinderust is listed', await js('$("apps").innerText.includes("Tinderust")'));
+await js('$("apps").querySelector("button").click()');
+check('its button opens its page, by name only', await sent(), [{ do: 'open', what: 'tinderust' }]);
+await go('about'); check('About names the author and the version', await js('$("page-about").innerText.replace(/\\s+/g, " ").trim()'), 'by Mei https://guns.lol/leachou0 Services 9.8.7');
+await sleep(300); await shot('settings-about');
+await js('$("author").click()');
+check('the link opens outside', [await sent(), await js('location.pathname')], [[{ do: 'open', what: 'author' }], '/']);
+await js('$("close-settings").click()'); await js('openSettings()');
+check('it opens again where it was', await page(), 'page-about');
+await js('$("close-settings").click(); localStorage.clear()');
 
 check('no errors in the page', errors, []);
 console.log(bad ? `${bad} page checks failed` : 'page checks passed');

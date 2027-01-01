@@ -222,6 +222,7 @@ fn run(measure: Option<String>) -> Result<(), String> {
                     "start" | "stop" | "pause" | "resume" | "restart" | "startup" | "changes" => actions.ask(message),
                     "copy" => copy(&to, owner, &message),
                     "folder" => open_folder(to.clone(), message["id"].as_str().unwrap_or("")),
+                    "open" => { let (to, name) = (to.clone(), message["what"].as_str().unwrap_or("").to_string()); std::thread::spawn(move || if let Err(e) = shell::open_link(&name) { notify(&to, &e); }); }
                     "export" => export(to.clone(), owner, &message),
                     "frame" => if let Some(new) = message["color"].as_str().and_then(page::color).filter(|c| *c != shade) {
                         shade = new;
