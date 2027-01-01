@@ -405,7 +405,7 @@ function startBatch(parts, doing, did) {
   nextPart();
 }
 /** Everyone in a part that did not work. A restart of one service can cover others. */
-const failed = ({ s, covers }, why) => [`${s.name}: ${why}`, ...covers.filter((c) => c !== s).map((c) => `${c.name}: Not restarted, because it goes with ${s.name}.`)];
+const failed = ({ s, covers }, why, rest = 'Not restarted') => [`${s.name}: ${why}`, ...covers.filter((c) => c !== s).map((c) => `${c.name}: ${rest}, because it goes with ${s.name}.`)];
 function nextPart() {
   const b = batch;
   for (;;) {
@@ -424,10 +424,10 @@ function nextPart() {
 }
 function partAnswered({ do: what, to, answer: a }, sent) {
   const b = batch, { s, covers } = b.parts[b.at], count = covers.length, alone = `${ACTS[what] ?? 'Change'} it on its own to decide.`;
-  const bad = (text) => b.bad.push(...failed(b.parts[b.at], text));
+  const bad = (text, rest) => b.bad.push(...failed(b.parts[b.at], text, rest));
   const names = (ids) => ids.map((id) => find(id)?.name ?? id).join(', ');
   switch (a.kind) {
-    case 'done': if (what === 'start' && a.exit === 0) bad(`It ${ENDED}`); else b.done += count; break;
+    case 'done': b.done += count; if (a.exit === 0) { b.done--; b.bad.push(`${s.name}: It ${ENDED}`); } break;
     case 'declined': b.off = true; if (b.done || b.bad.length) bad('Windows needs your permission for this.'); else b.no = true; break;
     case 'lost': b.off = true; bad('The connection to the part with admin rights ended. Check whether the action was carried out.'); break;
     // Nobody was asked about these, and the person may be elsewhere by now.
@@ -437,9 +437,9 @@ function partAnswered({ do: what, to, answer: a }, sent) {
     case 'busy': bad('It is still busy with something else.'); break;
     default: {
       if (a.no_helper) b.off = true;
-      // The names of those that stopped and did not come back. The others did.
-      const still = a.stopped ?? [], why = a.text || 'This did not work.', hit = covers.filter((c) => still.includes(c.name) || c.id === a.at);
-      if (what !== 'restart' || !still.length) { bad([why, still.length ? `Still stopped: ${still.join(', ')}.` : ''].filter(Boolean).join(' ')); break; }
+      const still = a.stopped ?? [], why = a.text || 'This did not work.', hit = covers.filter((c) => still.includes(c.name));
+      // If the one that failed is among the stopped, it did not start, and the others did. If not, it did not even stop.
+      if (what !== 'restart' || a.kind !== 'failed' || !still.includes(find(a.at)?.name ?? a.at)) { bad([why, still.length ? `Still stopped: ${still.join(', ')}.` : ''].filter(Boolean).join(' '), a.kind === 'late' ? 'Check whether it runs' : undefined); break; }
       const others = still.filter((name) => !hit.some((c) => c.name === name));
       b.done += count - hit.length;
       b.bad.push(...hit.map((c) => `${c.name}: ${why}`), ...others.map((name) => `${name}: ${why} It was not selected, but stopped with ${s.name}.`));
