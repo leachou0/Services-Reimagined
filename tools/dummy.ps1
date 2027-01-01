@@ -1,0 +1,74 @@
+# Installs four harmless services to test against real Windows, and removes them again. Each run asks for admin once.
+#   tools\dummy.ps1 -InstallAndTest   installs them and runs the tests that need admin
+#   tools\dummy.ps1 -Cycle            remove, 10 s, install, 10 s, remove
+#   tools\dummy.ps1 -Remove
+# It touches only the names below and C:\Program Files\SvcAppTest.
+param([switch]$InstallAndTest, [switch]$Cycle, [switch]$Remove, [string]$Built, [string]$Tests, [string]$Log)
+$ErrorActionPreference = 'Stop'
+$names = 'SvcAppTest', 'SvcAppTestUser', 'SvcAppTestSlow', 'SvcAppTestEnds'
+$folder = "$env:ProgramFiles\SvcAppTest"; $exe = "$folder\SvcAppTest.exe"
+$mode = if ($InstallAndTest) { 'InstallAndTest' } elseif ($Cycle) { 'Cycle' } elseif ($Remove) { 'Remove' } else { throw 'Choose -InstallAndTest, -Cycle or -Remove.' }
+
+if (-not $Log) {
+    # Without admin: build, then start this script again as admin and show what it wrote.
+    $root = Split-Path $PSScriptRoot
+    $env:PATH = "$env:USERPROFILE\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin;$env:USERPROFILE\.cargo\bin;$env:PATH"
+    $env:CARGO_TARGET_DIR = "$env:TEMP\services-app-build"
+    $Built = "$env:CARGO_TARGET_DIR\release\svcapptest.exe"
+    if ($mode -ne 'Remove') {
+        $env:CARGO_ENCODED_RUSTFLAGS = '-Ctarget-feature=+crt-static'
+        cmd /c "cargo build --release --message-format short --manifest-path `"$PSScriptRoot\dummy\Cargo.toml`" 2>&1" | Select-String 'error|warning'
+        if (-not (Test-Path $Built)) { throw 'the test service was not built' }
+        $env:CARGO_ENCODED_RUSTFLAGS = $null
+    }
+    $Tests = '-'
+    if ($mode -eq 'InstallAndTest') {
+        Push-Location $root
+        try { $made = cmd /c 'cargo test --no-run --message-format json 2>nul' | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.executable -and $_.profile.test } | Select-Object -Last 1 } finally { Pop-Location }
+        $Tests = $made.executable
+        if (-not $Tests) { throw 'the tests were not built' }
+    }
+    $Log = "$env:TEMP\svcapptest-$PID.log"
+    try { Start-Process powershell -Verb RunAs -Wait -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$PSCommandPath`" -$mode -Built `"$Built`" -Tests `"$Tests`" -Log `"$Log`"" }
+    catch { throw "Nothing was done: $($_.Exception.Message)" }
+    if (Test-Path $Log) { Get-Content $Log; Remove-Item $Log } else { throw 'The part with admin rights wrote nothing.' }
+    return
+}
+
+function Get-Ours { Get-CimInstance Win32_Service | Where-Object { $names -contains $_.Name } }
+function Assert-Ours { foreach ($s in Get-Ours) { if ($s.PathName -ne "`"$exe`"") { throw "$($s.Name) belongs to something else: $($s.PathName)" } } }
+function Remove-Ours {
+    Assert-Ours
+    foreach ($n in 'SvcAppTestUser', 'SvcAppTest', 'SvcAppTestSlow', 'SvcAppTestEnds') { if (Get-Service $n -ErrorAction SilentlyContinue) { $null = sc.exe stop $n } }
+    Start-Sleep 1
+    # The slow one would take 40 seconds. Only programs started from our own folder are ended.
+    Get-Process SvcAppTest -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
+    foreach ($s in Get-Ours) { $null = sc.exe delete $s.Name }
+    Start-Sleep 1
+    if (Test-Path $exe) { Remove-Item $exe -Force }
+    if (Test-Path $folder) { if (Get-ChildItem $folder -Force) { "$folder holds other files, so it stays" } else { Remove-Item $folder } }
+}
+function Install-Ours {
+    if (Get-Ours) { Remove-Ours }
+    if ((Test-Path $folder) -and (Get-ChildItem $folder -Force | Where-Object Name -ne 'SvcAppTest.exe')) { throw "$folder holds other files" }
+    $null = New-Item -ItemType Directory -Force $folder
+    Copy-Item $Built $exe -Force
+    foreach ($n in $names) {
+        $made = Invoke-CimMethod Win32_Service -MethodName Create -Arguments @{
+            Name = $n; DisplayName = "Services app test: $n"; PathName = "`"$exe`""; ServiceType = [byte]16; ErrorControl = [byte]1; StartMode = 'Manual'
+            DesktopInteract = $false; StartName = 'NT AUTHORITY\LocalService'; StartPassword = ''; ServiceDependencies = [string[]]@(if ($n -eq 'SvcAppTestUser') { 'SvcAppTest' })
+        }
+        if ($made.ReturnValue) { throw "$n could not be made: error $($made.ReturnValue)" }
+    }
+}
+function Show-Left { "left: $(@(Get-Ours).Count) services, folder $(if (Test-Path $folder) { 'still there' } else { 'gone' }), $(@(Get-Process SvcAppTest -ErrorAction SilentlyContinue).Count) processes" }
+
+try {
+    & {
+        switch ($mode) {
+            'InstallAndTest' { Install-Ours; "installed: $(@(Get-Ours).Name -join ', ')"; cmd /c "`"$Tests`" --ignored --test-threads=1 --nocapture control::real 2>&1"; "tests ended with $LASTEXITCODE" }
+            'Cycle' { Remove-Ours; "removed $(Get-Date -Format HH:mm:ss)"; Start-Sleep 10; Install-Ours; "installed $(Get-Date -Format HH:mm:ss)"; Start-Sleep 10; Remove-Ours; "removed $(Get-Date -Format HH:mm:ss)"; Show-Left }
+            'Remove' { Remove-Ours; Show-Left }
+        }
+    } | Out-File $Log -Encoding utf8
+} catch { "FAILED: $($_.Exception.Message)" | Out-File $Log -Append -Encoding utf8; Show-Left | Out-File $Log -Append -Encoding utf8 }

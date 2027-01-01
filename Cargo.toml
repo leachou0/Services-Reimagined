@@ -3,7 +3,7 @@ name = "services-app"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
-description = "A fast Windows services viewer with search."
+description = "A fast Windows services manager with search."
 publish = false
 
 [dependencies]

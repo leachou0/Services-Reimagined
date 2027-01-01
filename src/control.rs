@@ -174,3 +174,86 @@ pub mod fake {
         fn elapsed(&self) -> u64 { self.inside.lock().unwrap().clock }
     }
 }
+
+/// Against real Windows, as admin, with the services that tools\dummy.ps1 installs. Run by that script.
+#[cfg(test)]
+mod real {
+    use super::*;
+    use crate::jobs::{Act, Answer, Command, run};
+    use std::cell::Cell;
+
+    /// Lets nothing through but the test services, before anything is opened.
+    struct Only(Windows);
+    fn ours(id: &str) -> &str { assert!(id.starts_with("SvcAppTest"), "not a test service: {id}"); id }
+    impl Control for Only {
+        fn status(&self, id: &str) -> Result<Status, u32> { self.0.status(ours(id)) }
+        fn startup(&self, id: &str) -> Result<Startup, u32> { self.0.startup(ours(id)) }
+        fn users(&self, id: &str) -> Result<Vec<String>, u32> { self.0.users(ours(id)) }
+        fn start(&self, id: &str, args: &[String]) -> Result<(), u32> { self.0.start(ours(id), args) }
+        fn stop(&self, id: &str) -> Result<(), u32> { self.0.stop(ours(id)) }
+        fn pause(&self, id: &str) -> Result<(), u32> { self.0.pause(ours(id)) }
+        fn resume(&self, id: &str) -> Result<(), u32> { self.0.resume(ours(id)) }
+        fn set_startup(&self, id: &str, to: Startup) -> Result<(), u32> { self.0.set_startup(ours(id), to) }
+        fn rest(&self, ms: u64) { self.0.rest(ms) }
+        fn elapsed(&self) -> u64 { self.0.elapsed() }
+    }
+    fn only() -> Only { Only(Windows::new()) }
+    fn go(id: &str, act: Act) -> Answer { run(&only(), &Command { id: id.into(), act, sure: false }, &|| {}) }
+    fn state(id: &str) -> &'static str { only().status(id).unwrap().state }
+    fn args(a: &[&str]) -> Act { Act::Start { args: a.iter().map(|a| a.to_string()).collect() } }
+    const DONE: Answer = Answer::Done { old: None, exit: None };
+
+    #[test]
+    fn other_services_are_refused() { assert!(std::panic::catch_unwind(|| only().stop("Spooler")).is_err()); }
+    #[test]
+    #[ignore = "needs tools\\dummy.ps1"]
+    fn start_pause_resume_restart_stop() {
+        assert_eq!(go("SvcAppTestUser", args(&[])), DONE);
+        assert_eq!((state("SvcAppTest"), state("SvcAppTestUser")), ("Running", "Running"), "what it needs was started too");
+        assert_eq!(go("SvcAppTest", Act::Pause), DONE);
+        assert_eq!(state("SvcAppTest"), "Paused");
+        assert_eq!(go("SvcAppTest", Act::Resume), DONE);
+        assert_eq!(go("SvcAppTest", Act::Stop { also: vec![] }), Answer::AlsoStops(vec!["SvcAppTestUser".into()]));
+        assert_eq!(state("SvcAppTestUser"), "Running", "nothing stopped before it was seen");
+        assert_eq!(go("SvcAppTest", Act::Restart { also: vec!["svcapptestuser".into()] }), DONE);
+        assert_eq!((state("SvcAppTest"), state("SvcAppTestUser")), ("Running", "Running"));
+        assert_eq!(go("SvcAppTest", Act::Stop { also: vec!["SvcAppTestUser".into()] }), DONE);
+        assert_eq!((state("SvcAppTest"), state("SvcAppTestUser")), ("Stopped", "Stopped"));
+    }
+    #[test]
+    #[ignore = "needs tools\\dummy.ps1"]
+    fn a_slow_stop_is_said_once_and_waited_for() {
+        assert_eq!(go("SvcAppTestSlow", args(&[])), DONE);
+        let said = Cell::new(0);
+        let began = Instant::now();
+        assert_eq!(run(&only(), &Command { id: "SvcAppTestSlow".into(), act: Act::Stop { also: vec![] }, sure: false }, &|| said.set(said.get() + 1)), DONE);
+        assert_eq!((said.get(), state("SvcAppTestSlow")), (1, "Stopped"));
+        assert!((38..50).contains(&began.elapsed().as_secs()));
+    }
+    #[test]
+    #[ignore = "needs tools\\dummy.ps1"]
+    fn endings() {
+        assert_eq!(go("SvcAppTestEnds", args(&[])), Answer::Done { old: None, exit: Some(0) });
+        let failed = |code| Answer::Failed { code, at: "SvcAppTestEnds".into(), still_stopped: vec![] };
+        assert_eq!(go("SvcAppTestEnds", args(&["7"])), failed(7));
+        assert_eq!(go("SvcAppTestEnds", args(&["own"])), failed(7 | OWN_NUMBER));
+    }
+    #[test]
+    #[ignore = "needs tools\\dummy.ps1"]
+    fn each_startup_type_and_back() {
+        let id = "SvcAppTest";
+        let type_of = |start, delayed| Startup { start, delayed };
+        let all = [type_of(Start::Automatic, true), type_of(Start::Disabled, false), type_of(Start::Automatic, false), type_of(Start::Manual, false)];
+        let mut now = only().startup(id).unwrap();
+        assert_eq!(now, type_of(Start::Manual, false));
+        for to in all {
+            assert_eq!(go(id, Act::Startup { to, seen: now }), Answer::Done { old: Some(now), exit: None });
+            let read = only().startup(id).unwrap();
+            assert_eq!((read.start, read.delayed && read.start == Start::Automatic), (to.start, to.delayed));
+            if to.start == Start::Disabled { assert_eq!(go(id, args(&[])), Answer::Failed { code: DISABLED as u64, at: id.into(), still_stopped: vec![] }); }
+            now = to;
+        }
+        assert_eq!(go(id, Act::Startup { to: all[0], seen: all[1] }), Answer::ChangedMeanwhile(now));
+        assert_eq!(only().status("SvcAppTestNone").unwrap_err(), DOES_NOT_EXIST);
+    }
+}
