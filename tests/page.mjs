@@ -500,6 +500,7 @@ await js('$("rows").focus()'); await cdp('Input.dispatchKeyEvent', { type: 'keyD
 check('Ctrl+comma opens Settings at Appearance', [await js('$("settings").open'), await page()], [true, 'page-appearance']);
 check('the pages are in order, About last', await js('[...document.querySelectorAll("#settings nav b")].map((b) => b.textContent)'), ['Appearance', 'Keyboard', 'Run Command', 'Updates', 'Other apps', 'About']);
 check('About sits at the bottom', await js('(() => { const n = $("settings").querySelector("nav").getBoundingClientRect(), b = document.querySelector("[data-page=about]").getBoundingClientRect(); return n.bottom - b.bottom < 12; })()'));
+check('Other apps sits right above it', await js('(() => { const at = (n) => document.querySelector(`[data-page=${n}]`).getBoundingClientRect(), gap = at("about").top - at("apps").bottom; return gap >= 0 && gap < 12 && at("apps").top - at("updates").bottom > 40; })()'));
 await js('document.querySelectorAll("#modes input")[0].click()'); const clicked = Date.now(); // the fade begins with a later frame
 while (await js('document.documentElement.dataset.theme') !== 'light' && Date.now() - clicked < 2000) await sleep(10);
 console.log(`theme changed after ${Date.now() - clicked} ms`);
