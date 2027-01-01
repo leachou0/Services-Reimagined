@@ -546,6 +546,7 @@ await call('onSetup', { declined: true }); check('No to Windows is said, and it 
 await call('onSetup', { problem: '<b>Services Reimagined is open.</b> Close it, then try again. The program could not be copied. There is not enough space on the disk.' });
 check('a problem is said as text', [await js('$("text").className'), await js('$("text").children.length'), await fits()], ['bad', 0, true]); await shot('setup-problem');
 await call('onSetup', { done: true }); check('done is said', (await seen())[0], 'Services Reimagined is installed');
+await call('onSetup', { done: true, closed: true }); check('it does not promise to open when it does not', await js('$("text").textContent'), 'Find it in the Start menu.');
 await begin({ remove: false, installed: true }); check('setup offers to update', (await seen()).slice(0, 2), ['Update to Services Reimagined 9.8.7', 'Update']);
 await begin({ remove: true, installed: true }); check('setup offers to remove, and keeps the data unless pressed', [...(await seen()).slice(0, 2), await js('[$("choice").hidden, $("data").checked]')], ['Remove Services Reimagined?', 'Remove', [false, false]]);
 check('remove fits', await fits()); await shot('setup-remove');

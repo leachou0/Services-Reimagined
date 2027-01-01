@@ -29,7 +29,7 @@ pub fn mode(exe: &Path, first: Option<&str>) -> Mode {
 /// What went wrong, as the number the part with admin rights ends with: the step in the upper half, Windows' error number in the lower.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Failed(pub u32);
-const OPEN: Failed = Failed(1 << 16);
+pub const OPEN: Failed = Failed(1 << 16);
 const NOT_INSTALLED: Failed = Failed(2 << 16);
 const STEPS: [&str; 6] = ["The setup file could not be read.", "The program could not be copied.", "The Start menu entry could not be changed.", "Windows' list of installed apps could not be changed.", "The commands svc and service.msc could not be removed.", "The program's file could not be removed."];
 #[derive(Clone, Copy)]
@@ -164,8 +164,14 @@ fn erase_later(folder_path: &Path, file: Option<&Path>) -> std::io::Result<std::
     if let Some(file) = file { command.env("APP_FILE", file); }
     command.current_dir(&system).creation_flags(CREATE_NO_WINDOW).spawn()
 }
-/// Removes the settings, changes and snapshots of this person, once the window is closed.
-pub fn erase_data(data: &Path) { let _ = erase_later(data, None); }
+/// Removes a folder of this person with all that is in it, once this program has ended.
+pub fn erase_folder(path: &Path) { let _ = erase_later(path, None); }
+/// Opens the installed app. Its own folder is the current one, so it does not hold on to the folder of the setup file.
+pub fn open() -> std::io::Result<()> {
+    let exe = program().ok_or(ErrorKind::NotFound)?;
+    std::process::Command::new(&exe).current_dir(exe.parent().unwrap_or(&exe)).spawn().map(drop)
+}
+pub fn is_open() -> bool { program().is_some_and(|p| in_use(&p, &[std::process::id()])) }
 
 /// The part with admin rights. `window`: the process that asked, which may run from the installed file too. Returns the number to end with.
 pub fn work(install: bool, window: u32) -> u32 {

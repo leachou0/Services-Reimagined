@@ -13,14 +13,14 @@ $('go').onclick = () => { busy(true); say('Choose Yes when Windows asks.'); tell
 $('close').onclick = () => tell('close');
 addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('close').disabled) tell('close'); });
 addEventListener('contextmenu', (e) => e.preventDefault());
-/** What became of it: { done }, { declined } or { problem }. */
-function onSetup({ done, declined, problem }) {
+/** What became of it: { done }, { declined } or { problem }. `closed`: the app was not opened. */
+function onSetup({ done, closed, declined, problem }) {
   busy(false);
   if (declined) return say('Windows got no permission, so nothing was changed.');
   if (problem) return say(problem, true);
   if (!done) return;
   document.body.classList.add('finished');
   $('title').textContent = remove ? 'Services Reimagined was removed' : 'Services Reimagined is installed';
-  say(remove ? 'This window closes by itself.' : 'It opens now. From then on, find it in the Start menu.');
+  say(remove ? 'This window closes by itself.' : closed ? 'Find it in the Start menu.' : 'It opens now. From then on, find it in the Start menu.');
 }
 tell('ready');

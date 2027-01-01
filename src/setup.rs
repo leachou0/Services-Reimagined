@@ -12,10 +12,13 @@ use tao::{
     platform::windows::WindowExtWindows,
     window::WindowBuilder,
 };
+use windows::Win32::UI::Shell::IsUserAnAdmin;
 use wry::{NewWindowResponse, WebContext, WebViewBuilder, http::Response};
 
 /// Asks for admin rights, waits for the work to end, and says what became of it.
 fn carry_out(install: bool, owner: isize) -> Value {
+    // Said before Windows asks, not after. The part with admin rights looks again.
+    if install::is_open() { return json!({ "problem": install::explain(install::OPEN.0) }); }
     let parameters = format!("{} {}", if install { "--install-files" } else { "--remove-files" }, std::process::id());
     match elevate(owner, &parameters).map(|p| p.ended()) {
         Ok(Some(0)) => json!({ "done": true }),
@@ -28,9 +31,9 @@ fn carry_out(install: bool, owner: isize) -> Value {
 pub fn run(mode: Mode) -> Result<(), String> {
     let install = mode == Mode::Install;
     let data = data_folder();
-    // What was not there before, and is not needed afterwards, goes again.
-    let fresh = !data.exists();
-    std::fs::create_dir_all(&data).map_err(|e| format!("The folder {} could not be made. {e}", data.display()))?;
+    // A browser folder of its own, so it is never in the way of the app or of removing the app's data. It goes when the window closes.
+    let own = std::env::temp_dir().join(format!("services-setup-{}", std::process::id()));
+    std::fs::create_dir_all(&own).map_err(|e| format!("The folder {} could not be made. {e}", own.display()))?;
     let setup = json!({ "remove": !install, "installed": install::program().is_some_and(|p| p.is_file()), "version": env!("CARGO_PKG_VERSION") });
 
     let events = EventLoopBuilder::<Ask>::with_user_event().build();
@@ -43,10 +46,10 @@ pub fn run(mode: Mode) -> Result<(), String> {
     }
     let window = builder.build(&events).map_err(|e| e.to_string())?;
     round_corners(&window);
-    let shade = std::fs::read_to_string(data.join("background.txt")).ok().and_then(|t| page::color(&t)).unwrap_or(page::SHELL);
+    let shade = page::SHELL;
     color_edge(&window, shade);
 
-    let mut context = WebContext::new(Some(data.join("WebView2")));
+    let mut context = WebContext::new(Some(own.join("WebView2")));
     let webview = WebViewBuilder::new_with_web_context(&mut context)
         .with_custom_protocol("services".into(), move |_, req| match req.uri().path() {
             "/" => { let nonce = measure::nonce(); reply("text/html; charset=utf-8", &page::rules(&nonce), page::setup(&setup, &nonce).into_bytes()) }
@@ -64,7 +67,7 @@ pub fn run(mode: Mode) -> Result<(), String> {
         .map_err(|e| format!("Microsoft Edge WebView2 could not start. It comes with Windows 11 and can be reinstalled from Microsoft.\n\n{e}"))?;
 
     let owner = window.hwnd() as isize;
-    let (mut working, mut erase) = (false, fresh);
+    let (mut working, mut erase) = (false, false);
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
@@ -81,25 +84,28 @@ pub fn run(mode: Mode) -> Result<(), String> {
                         std::thread::spawn(move || {
                             let mut answer = carry_out(install, owner);
                             let done = answer["done"] == true;
-                            // Started from here, the app gets no admin rights.
-                            if done && install && let Some(Err(e)) = install::program().map(|p| std::process::Command::new(p).spawn()) { answer = json!({ "problem": format!("It is installed, but did not open. {e}") }); }
+                            if done && install {
+                                // The app gets the rights of this window. If someone started the setup as admin, it is better opened from the Start menu.
+                                if unsafe { IsUserAnAdmin() }.as_bool() { answer["closed"] = json!(true); }
+                                else if let Err(e) = install::open() { answer = json!({ "problem": format!("It is installed, but did not open. {e}") }); }
+                            }
                             run_in_page(&to, "onSetup", &answer);
                             let _ = to.send_event(Ask::Page(json!({ "do": "worked", "done": done, "data": data }).to_string()));
                             if answer["done"] == true {
-                                std::thread::sleep(Duration::from_millis(if install { 1500 } else { 3000 }));
+                                std::thread::sleep(Duration::from_millis(if install && answer["closed"].is_null() { 1500 } else { 3000 }));
                                 let _ = to.send_event(Ask::Page(json!({ "do": "close" }).to_string()));
                             }
                         });
                     }
                     "worked" => {
                         working = false;
-                        if message["done"] == true { erase = !install && (fresh || message["data"] == true); }
+                        if message["done"] == true { erase = !install && message["data"] == true; }
                     }
                     "frame" => if let Some(c) = message["color"].as_str().and_then(page::color) { color_edge(&window, c); },
                     _ => {}
                 }
             }
-            Event::LoopDestroyed if erase => install::erase_data(&data),
+            Event::LoopDestroyed => { install::erase_folder(&own); if erase { install::erase_folder(&data); } }
             _ => {}
         }
     })
