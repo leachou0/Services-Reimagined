@@ -132,7 +132,7 @@ fn enumerate(manager: &Handle) -> Result<Vec<(String, State, bool)>, String> {
 fn start_from(number: u32) -> Option<Start> {
     match number { 2 => Some(Start::Automatic), 3 => Some(Start::Manual), 4 => Some(Start::Disabled), _ => None }
 }
-fn config(service: &Handle, entry: &mut Service) -> windows::core::Result<()> {
+pub fn config(service: &Handle, entry: &mut Service) -> windows::core::Result<()> {
     let mut buffer = vec![0u64; 1024]; // 8 KB is the most Windows ever returns here
     let mut needed = 0;
     unsafe { QueryServiceConfigW(service.0, Some(buffer.as_mut_ptr().cast()), (buffer.len() * 8) as u32, &mut needed)? };

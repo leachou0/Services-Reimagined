@@ -1,5 +1,8 @@
 #![windows_subsystem = "windows"]
+mod control;
 mod export;
+mod guard;
+mod jobs;
 mod measure;
 mod page;
 mod reader;
