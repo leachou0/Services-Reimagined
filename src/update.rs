@@ -120,6 +120,14 @@ mod tests {
     fn the_hash_is_sha256() { assert_eq!(sha256(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"); }
     #[test]
     fn only_https_is_used() { assert_eq!(get("http://github.com/", 10), Err(Trouble::Offline)); }
+    /// Against our own newest release: it must be found from an older version, and its file must pass every check.
+    #[test]
+    #[ignore = "goes online"]
+    fn online_our_own_release_can_be_installed() {
+        let release = latest(&OURS, "0.0.9").unwrap().expect("a release");
+        assert_eq!(download(&release).unwrap().len() as u64, release.size);
+        assert_eq!(latest(&OURS, &release.version), Ok(None));
+    }
     /// Against real releases of another project: cargo test online -- --ignored
     #[test]
     #[ignore = "goes online"]
