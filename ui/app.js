@@ -340,7 +340,7 @@ $('params-yes').onclick = () => { const s = $('params').service, words = $('word
 $('words').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('params-yes').click(); } };
 
 // ---- The windows for account and recovery ----
-/** The open one: { kind, s, seen, undo, rows }. What is typed lives in the window, so live updates do not touch it. */
+/** The open one: { kind, s, seen, undo, rows, edited, sent }. What is typed lives in the window, so live updates do not touch it. */
 let setup = null;
 /** The button in the details that opens one, or why there is none. */
 function changer(kind, s, known) {
@@ -351,7 +351,7 @@ function changer(kind, s, known) {
   return button;
 }
 function openSetup(kind, s, seen, undo) {
-  setup = { kind, s, seen, undo };
+  setup = { kind, s, seen, undo, edited: {}, sent: false };
   $(`${kind}-title`).textContent = kind === 'account' ? `Account of ${s.name}` : `If ${s.name} fails`;
   say('');
   $(kind).showModal();
@@ -365,6 +365,8 @@ for (const kind of ['account', 'recovery']) {
   $(kind).addEventListener('input', () => { say(''); drawSetup(); });
   $(kind).addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('input.field')) { e.preventDefault(); if (!e.repeat) $(`${kind}-yes`).click(); } });
 }
+// A field cannot show line breaks, so its text counts only after someone typed there.
+for (const id of ['program', 'message']) $(id).addEventListener('input', () => { setup.edited[id] = true; });
 /** Shows which fields matter and whether there is something to apply. */
 function drawSetup() {
   if (!setup) return;
@@ -421,6 +423,7 @@ $('account-yes').onclick = () => {
   ask(s, q, () => {
     const typed = secret ? { password: $('password').value } : undefined;
     forget(); say('');
+    if (setup) setup.sent = true;
     send(s, { do: 'account', id: s.id, to, seen, ...back, sure: q.strong }, typed);
   });
 };
@@ -431,12 +434,12 @@ function openRecovery(s) {
   const r = s.recovery, own = Setup.has(r, 4), { amount, unit } = Setup.period(r.reset);
   setup.rows = Setup.steps(r).map(({ label, step, ms }) => {
     const row = { label, step, ms, ...Setup.delay(ms) };
-    const amount = el('input', { className: 'field', type: 'text', inputMode: 'decimal', maxLength: 12, value: row.amount, oninput: () => { row.amount = amount.value; } });
-    const unit = el('select', { className: 'field', oninput: () => { row.unit = unit.value; } }, el('option', { value: 's', textContent: 'seconds' }), el('option', { value: 'min', textContent: 'minutes' }));
+    const amount = el('input', { className: 'field', type: 'text', inputMode: 'decimal', maxLength: 12, value: row.amount, oninput: () => { row.amount = amount.value; row.edited = true; } });
+    const unit = el('select', { className: 'field', oninput: () => { row.unit = unit.value; row.edited = true; } }, el('option', { value: 's', textContent: 'seconds' }), el('option', { value: 'min', textContent: 'minutes' }));
     unit.value = row.unit;
     const what = el('select', { className: 'field', oninput: () => {
       // A new step starts after a minute, as in Windows' own app.
-      if (!row.step && !row.ms) { row.amount = amount.value = 1; row.unit = unit.value = 'min'; }
+      if (!row.step && !row.ms) { row.amount = amount.value = 1; row.unit = unit.value = 'min'; row.edited = true; }
       row.step = Number(what.value);
     } }, ...Setup.STEPS.map((text, i) => el('option', { value: i, textContent: text })).filter((o) => own || o.value !== '4'));
     what.value = step;
@@ -457,13 +460,13 @@ function openRecovery(s) {
 function recoveryForm() {
   const rows = [];
   for (const row of setup.rows) {
-    const { ms, why } = row.step ? Setup.toMs(String(row.amount), row.unit) : row;
+    const { ms, why } = row.step && row.edited ? Setup.toMs(String(row.amount), row.unit) : row;
     if (why) return { why: `${row.label}: ${why}` };
     rows.push({ step: row.step, ms });
   }
   const { seconds, why } = Setup.toSeconds($('reset-amount').value, $('reset-unit').value);
   if (why) return { why: `Start counting again: ${why}` };
-  const to = Setup.collect(rows, { ...setup.seen, reset: seconds, program: $('program').value, message: $('message').value, on_errors: $('on-errors').checked });
+  const to = Setup.collect(rows, { ...setup.seen, reset: seconds, ...Object.fromEntries(Object.keys(setup.edited).map((id) => [id, $(id).value])), on_errors: $('on-errors').checked });
   return Setup.has(to, 3) && !to.program.trim() ? { why: 'Type the program to run.' } : { to };
 }
 $('recovery-yes').onclick = () => {
@@ -473,7 +476,7 @@ $('recovery-yes').onclick = () => {
 };
 function sendRecovery(s, to, seen, undoes) {
   const q = Setup.recoveryQuestion(s, to);
-  ask(s, q, () => send(s, { do: 'recovery', id: s.id, to, seen, ...(undoes ? { undoes } : {}), sure: Boolean(q) }));
+  ask(s, q, () => { if (setup) setup.sent = true; send(s, { do: 'recovery', id: s.id, to, seen, ...(undoes ? { undoes } : {}), sure: Boolean(q) }); });
 }
 /** Takes back a change from the list. */
 function undoChange(s, e) {
@@ -485,7 +488,8 @@ function undoChange(s, e) {
 }
 /** What became of a change of account or recovery. Its window may be closed by now. */
 function onSetup(s, { do: what, to, undoes, answer: a }, sent, before) {
-  const open = setup?.kind === what && setup.s === s ? setup : null, account = what === 'account';
+  // Only the window that sent it. Another one may be open by now, with something typed in it.
+  const open = setup?.sent && setup.kind === what && setup.s === s ? setup : null, account = what === 'account';
   const tellPerson = (text) => { if (open) say(text); else notify(text); };
   switch (a.kind) {
     case 'done': {
@@ -500,6 +504,7 @@ function onSetup(s, { do: what, to, undoes, answer: a }, sent, before) {
       return ask(s, { title: 'Changed by another program', text: `${now} Replace that?`, list: account ? [] : [Setup.describe(what, a.now, to)].filter(Boolean), yes: 'Change anyway', strong: sent.sure }, () => send(s, { ...sent, seen: a.now }), true);
     }
     case 'password':
+      if (!open && setup) return notify(`${s.name} was not changed. It needs the password of ${to.account}.`);
       if (!open) openAccount(s, { to, seen: sent.seen, key: undoes });
       say('Type the password of this account.'); $('password').focus();
       return;

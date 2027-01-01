@@ -1,4 +1,4 @@
-# Installs four harmless services to test against real Windows, and removes them again. Each run asks for admin once.
+# Installs five harmless services to test against real Windows, and removes them again. Each run asks for admin once.
 #   tools\dummy.ps1 -InstallAndTest   installs them and runs the tests that need admin
 #   tools\dummy.ps1 -Cycle            remove, 10 s, install, 10 s, remove
 #   tools\dummy.ps1 -Remove
@@ -6,7 +6,7 @@
 # It touches only the names below, that user with its profile, and C:\Program Files\SvcAppTest.
 param([switch]$InstallAndTest, [switch]$Cycle, [switch]$Remove, [string]$Built, [string]$Tests, [string]$Log)
 $ErrorActionPreference = 'Stop'
-$names = 'SvcAppTest', 'SvcAppTestUser', 'SvcAppTestSlow', 'SvcAppTestEnds'
+$names = 'SvcAppTest', 'SvcAppTestUser', 'SvcAppTestSlow', 'SvcAppTestEnds', 'SvcAppTestShared'
 $folder = "$env:ProgramFiles\SvcAppTest"; $exe = "$folder\SvcAppTest.exe"
 $mode = if ($InstallAndTest) { 'InstallAndTest' } elseif ($Cycle) { 'Cycle' } elseif ($Remove) { 'Remove' } else { throw 'Choose -InstallAndTest, -Cycle or -Remove.' }
 
@@ -64,7 +64,7 @@ function Get-Ours { Get-CimInstance Win32_Service | Where-Object { $names -conta
 function Assert-Ours { foreach ($s in Get-Ours) { if ($s.PathName -ne "`"$exe`"") { throw "$($s.Name) belongs to something else: $($s.PathName)" } } }
 function Remove-Ours {
     Assert-Ours
-    foreach ($n in 'SvcAppTestUser', 'SvcAppTest', 'SvcAppTestSlow', 'SvcAppTestEnds') { if (Get-Service $n -ErrorAction SilentlyContinue) { $null = sc.exe stop $n } }
+    foreach ($n in 'SvcAppTestUser', 'SvcAppTest', 'SvcAppTestSlow', 'SvcAppTestEnds', 'SvcAppTestShared') { if (Get-Service $n -ErrorAction SilentlyContinue) { $null = sc.exe stop $n } }
     Start-Sleep 1
     # The slow one would take 40 seconds. Only programs started from our own folder are ended.
     Get-Process SvcAppTest -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
@@ -82,7 +82,8 @@ function Install-Ours {
         # An empty list of dependencies makes the call itself fail, so it is only added when needed.
         $needs = if ($n -eq 'SvcAppTestUser') { @{ ServiceDependencies = [string[]]@('SvcAppTest') } } else { @{} }
         $made = Invoke-CimMethod Win32_Service -MethodName Create -Arguments ($needs + @{
-            Name = $n; DisplayName = "Services app test: $n"; PathName = "`"$exe`""; ServiceType = [byte]16; ErrorControl = [byte]1; StartMode = 'Manual'
+            Name = $n; DisplayName = "Services app test: $n"; PathName = "`"$exe`""; ServiceType = [byte]$(if ($n -eq 'SvcAppTestShared') { 32 } else { 16 }) # the shared one is never started
+            ErrorControl = [byte]1; StartMode = 'Manual'
             DesktopInteract = $false; StartName = 'NT AUTHORITY\LocalService'; StartPassword = ''
         })
         if ($made.ReturnValue) { throw "$n could not be made: error $($made.ReturnValue)" }

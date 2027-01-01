@@ -132,6 +132,13 @@ fn enumerate(manager: &Handle) -> Result<Vec<(String, State, bool)>, String> {
 fn start_from(number: u32) -> Option<Start> {
     match number { 2 => Some(Start::Automatic), 3 => Some(Start::Manual), 4 => Some(Start::Disabled), _ => None }
 }
+/// The type as stored. The status can show another one, because Windows adds to it what the process could hold.
+pub fn stored_type(service: &Handle) -> windows::core::Result<u32> {
+    let mut buffer = vec![0u64; 1024];
+    let mut needed = 0;
+    unsafe { QueryServiceConfigW(service.0, Some(buffer.as_mut_ptr().cast()), (buffer.len() * 8) as u32, &mut needed)? };
+    Ok(unsafe { &*buffer.as_ptr().cast::<QUERY_SERVICE_CONFIGW>() }.dwServiceType.0)
+}
 pub fn config(service: &Handle, entry: &mut Service) -> windows::core::Result<()> {
     let mut buffer = vec![0u64; 1024]; // 8 KB is the most Windows ever returns here
     let mut needed = 0;

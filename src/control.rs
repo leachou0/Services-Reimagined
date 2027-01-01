@@ -25,6 +25,8 @@ pub const PER_USER: u32 = 0x2000_0002;
 /// Our own, added to Windows' number: the account or password could not be checked, so nothing was changed.
 pub const UNCHECKED: u32 = 0x2001_0000;
 pub const DOES_NOT_EXIST_ACCOUNT: u32 = 1057;
+/// Our own: an account that is not of this PC was not found. Its network may only be out of reach.
+pub const NOT_FOUND_ELSEWHERE: u32 = 0x2000_0003;
 
 #[derive(Clone, Debug)]
 pub struct Status { pub state: &'static str, pub exit: u64 }
@@ -101,11 +103,13 @@ fn read_login(id: &str) -> Result<Login, u32> {
     reader::config(&open(id, SERVICE_QUERY_CONFIG)?, &mut entry).map_err(number)?;
     Ok(Login { account: entry.account, desktop: entry.desktop })
 }
+/// The stored type, with or without windows on the desktop.
+fn type_for(service: &Handle, desktop: bool) -> Result<u32, u32> { Ok(reader::stored_type(service).map_err(number)? & SERVICE_WIN32.0 | if desktop { INTERACTIVE } else { 0 }) }
 /// The password is tried before anything is changed. If a step fails, the account loses the right it was given here.
 fn set_login(id: &str, to: &Login, password: Option<&Secret>) -> Result<bool, u32> {
     let old = read_login(id)?;
-    let service = open(id, SERVICE_CHANGE_CONFIG)?;
-    let kind = if old.desktop == to.desktop { SERVICE_NO_CHANGE } else { status_of(&service)?.dwServiceType.0 & SERVICE_WIN32.0 | if to.desktop { INTERACTIVE } else { 0 } };
+    let service = open(id, SERVICE_CHANGE_CONFIG | SERVICE_QUERY_CONFIG)?;
+    let kind = if old.desktop == to.desktop { SERVICE_NO_CHANGE } else { type_for(&service, to.desktop)? };
     let change = |account: &str, password: PCWSTR| {
         let none = PCWSTR::null();
         unsafe { ChangeServiceConfigW(service.0, ENUM_SERVICE_TYPE(kind), SERVICE_START_TYPE(SERVICE_NO_CHANGE), SERVICE_ERROR(SERVICE_NO_CHANGE), none, none, None, none, &HSTRING::from(account), password, none) }.map_err(number)
@@ -292,6 +296,26 @@ mod tests {
     }
 }
 
+#[cfg(test)]
+mod types {
+    use super::*;
+    /// Windows reports many services as 0x30 but refuses that as a type to store.
+    #[test]
+    fn only_types_that_windows_stores_are_written() {
+        let mut seen = 0;
+        for s in reader::states().unwrap() {
+            let Ok(service) = open(&s.id, SERVICE_QUERY_CONFIG) else { continue };
+            if status_of(&service).unwrap().dwServiceType.0 & 0xC0 != 0 { continue; }
+            // Windows itself cannot read a few broken services. Those are refused before any change.
+            if reader::config(&service, &mut reader::Service::default()).is_err() { continue; }
+            let (with, without) = (type_for(&service, true).unwrap(), type_for(&service, false).unwrap());
+            assert!(matches!(without, 0x10 | 0x20) && with == without | 0x100, "{}: {without:#x}, {with:#x}", s.id);
+            seen += 1;
+        }
+        assert!(seen > 50);
+    }
+}
+
 /// Run by the script after the tests: the right of the test user must not outlive that user.
 #[cfg(test)]
 mod after {
@@ -337,10 +361,11 @@ mod real {
     const USER: &str = r".\SvcAppTestAcct";
     fn login(account: &str) -> Setting { Setting::Login(Login { account: account.into(), desktop: false }) }
     fn now(kind: &str) -> Setting { only().setting(ID, kind).unwrap() }
-    fn change(to: &Setting, password: Option<&str>) -> Answer {
-        let act = Act::Change { to: to.clone(), seen: now(to.kind()), password: password.map(|p| Secret(p.into())) };
-        run(&only(), &Command { id: ID.into(), act, sure: true }, &|| {})
+    fn change_of(id: &str, to: &Setting, password: Option<&str>) -> Answer {
+        let act = Act::Change { to: to.clone(), seen: only().setting(id, to.kind()).unwrap(), password: password.map(|p| Secret(p.into())) };
+        run(&only(), &Command { id: id.into(), act, sure: true }, &|| {})
     }
+    fn change(to: &Setting, password: Option<&str>) -> Answer { change_of(ID, to, password) }
     fn pid() -> u32 { reader::states().unwrap().into_iter().find(|s| s.id == ID).unwrap().pid }
     /// Starts it, tells whose process it is, and stops it. By number, because names differ between languages.
     fn runs_as() -> String {
@@ -353,7 +378,10 @@ mod real {
     /// Puts account and recovery back, also if a test fails.
     struct Back;
     impl Drop for Back {
-        fn drop(&mut self) { let _ = change(&Setting::Recovery(Recovery::default()), None); let _ = change(&login(r"NT AUTHORITY\LocalService"), None); }
+        fn drop(&mut self) {
+            let (steps, account) = (change(&Setting::Recovery(Recovery::default()), None), change(&login(r"NT AUTHORITY\LocalService"), None));
+            if !matches!((&steps, &account), (Answer::Done { .. }, Answer::Done { .. })) { eprintln!("WARNING: {ID} was not put back: {steps:?}, {account:?}"); }
+        }
     }
     fn failed(code: u32) -> Answer { Answer::Failed { code: code as u64, at: ID.into(), still_stopped: vec![] } }
 
@@ -393,14 +421,20 @@ mod real {
     #[ignore = "needs tools\\dummy.ps1"]
     fn windows_on_the_desktop() {
         let _back = Back;
-        let bits = || status_of(&open(ID, SERVICE_QUERY_STATUS).unwrap()).unwrap().dwServiceType.0;
         let system = |desktop| Setting::Login(Login { account: "LocalSystem".into(), desktop });
-        for (desktop, wanted) in [(true, 0x110), (false, 0x10), (true, 0x110)] {
-            assert!(matches!(change(&system(desktop), None), Answer::Done { .. }));
-            assert_eq!((now("account"), bits()), (system(desktop), wanted));
+        // One has a process of its own, the other is made for a shared one.
+        for (id, plain) in [(ID, 0x10), ("SvcAppTestShared", 0x20)] {
+            let bits = || reader::stored_type(&open(ours(id), SERVICE_QUERY_CONFIG).unwrap()).unwrap();
+            assert_eq!(bits(), plain);
+            for desktop in [true, false, true] {
+                let answer = change_of(id, &system(desktop), None);
+                assert!(matches!(answer, Answer::Done { .. }), "{id}: {answer:?}");
+                assert_eq!((only().setting(id, "account").unwrap(), bits()), (system(desktop), if desktop { plain | 0x100 } else { plain }));
+            }
+            let answer = change_of(id, &login(r"NT AUTHORITY\LocalService"), None);
+            assert!(matches!(answer, Answer::Done { .. }), "{id}: {answer:?}");
+            assert_eq!(bits(), plain, "both at once");
         }
-        assert!(matches!(change(&login(r"NT AUTHORITY\LocalService"), None), Answer::Done { .. }));
-        assert_eq!(bits(), 0x10, "both at once");
     }
     #[test]
     #[ignore = "needs tools\\dummy.ps1"]
@@ -427,6 +461,9 @@ mod real {
     fn windows_restarts_it_after_a_crash() {
         let _back = Back;
         assert!(matches!(change(&Setting::Recovery(Recovery { reset: 60, steps: vec![(Step::Restart, 1000)], ..Default::default() }), None), Answer::Done { .. }));
+        // It must not fail while a step could restart the PC.
+        let Setting::Recovery(r) = now("recovery") else { panic!() };
+        assert!(!r.has(Step::Reboot));
         assert_eq!(go(ID, args(&["crash"])), DONE);
         let first = pid();
         for _ in 0..80 { if state(ID) == "Running" && pid() != first { break; } only().rest(250); }

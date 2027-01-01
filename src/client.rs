@@ -137,6 +137,7 @@ pub fn explain(code: u64, name: &str, starting: bool) -> String {
     if code & crate::control::OWN_NUMBER != 0 { return format!("{name} ended with its own error number {}.", code as u32); }
     if code == crate::control::DRIVER_NEEDS_IT as u64 { return format!("A running driver needs {name}, so this app does not stop it. Nothing was stopped."); }
     if code == crate::control::PER_USER as u64 { return format!("Windows makes {name} for each user, so it cannot be changed here."); }
+    if code == crate::control::NOT_FOUND_ELSEWHERE as u64 { return "This account was not found, or its company network cannot be reached. Nothing was changed.".into(); }
     let windows_says = |code: u32| windows::core::Error::from_hresult(windows::Win32::Foundation::WIN32_ERROR(code).to_hresult()).message().trim().trim_end_matches('.').to_string();
     if code as u32 & 0xFFFF_0000 == crate::control::UNCHECKED { let code = code as u32 & 0xFFFF; return format!("The account could not be checked, so nothing was changed: {} (error {code}).", windows_says(code)); }
     match code {
@@ -173,7 +174,8 @@ mod tests {
     use super::*;
     #[test]
     fn account_problems_are_told_apart() {
-        let all = [1057, 1079, 1311, 1326, 1327, 1330, 1331, 1385, 1907, 1909, crate::control::PER_USER as u64, crate::control::UNCHECKED as u64 | 53];
+        let all = [1057, 1079, 1311, 1326, 1327, 1330, 1331, 1385, 1907, 1909, crate::control::PER_USER as u64, crate::control::NOT_FOUND_ELSEWHERE as u64, crate::control::UNCHECKED as u64 | 53];
+        assert!(explain(crate::control::NOT_FOUND_ELSEWHERE as u64, "X", false).contains("network cannot be reached"));
         let texts: std::collections::HashSet<String> = all.iter().map(|&c| explain(c, "Print Spooler", false)).collect();
         for t in &texts { assert!(!t.starts_with(|c: char| c.is_ascii_digit()) && t.ends_with('.') && !t.contains("(error 1"), "{t}"); }
         assert!(texts.len() >= 10 && texts.iter().filter(|t| t.contains("password")).count() >= 4, "{texts:#?}");

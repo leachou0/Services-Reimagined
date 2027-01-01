@@ -321,6 +321,28 @@ if (shots) for (const [name, width, height, scale, mode] of [['small', 900, 560,
   await shot(`${name}-details`);
 }
 
+// ---- Found by the review ----
+const odd = { ...six, steps: [[1, 4294967295], [1, 1500]], message: 'two\r\nlines', program: 'a\nb' };
+await fresh(); await js(`onAdded({ services: [${JSON.stringify(S('Idle'))}], details: { Idle: ${JSON.stringify(D({ recovery: odd }))} } })`); await sent();
+await pick('Idle'); await js('$("change-recovery").click()');
+check('what a field cannot show is not a change', (await form('recovery')).slice(0, 2), [true, true]);
+await set('reset-amount', '2'); await js('$("recovery-yes").click(); if ($("ask").open) $("ask-yes").click()');
+check('and is kept when something else changes', (await sent())[0]?.to, { ...odd, reset: 172800, steps: [[1, 4294967295], [1, 1500], [1, 1500]] });
+await answer('Idle', 'recovery', { kind: 'declined' }, { to: odd }); await js('$("recovery-no").click()'); await sleep(50);
+const chooseWho = (value) => js(`document.querySelector("#account input[value=${value}]").click()`), chosenNow = () => js('document.querySelector("#account input:checked").value');
+await pick('Base'); await js('$("change-account").click()'); await chooseWho('local'); await js('$("account-yes").click(); $("ask-yes").click()');
+const first = (await sent()).find((m) => m.do === 'account'); await js('$("account-no").click()'); await sleep(50);
+await js('$("change-account").click()'); await chooseWho('network');
+await answer('Base', 'account', { kind: 'done', granted: false }, { to: first?.to });
+check('an old answer leaves a new window alone', [await js('$("account").open'), await chosenNow(), (await note()).startsWith('Base: ')], [true, 'network', true]);
+await js('$("account-no").click()'); await sleep(50);
+await js('$("change-account").click()'); await fill(); await js('$("account-yes").click(); $("ask-yes").click(); $("account-no").click()'); await sleep(50);
+await pick('Idle'); await js('$("change-recovery").click()'); await set('reset-amount', '3'); await sent();
+await answer('Base', 'account', { kind: 'password' }, { to: login(ANN) });
+check('and so does one about another service', [await js('[$("recovery").open, $("account").open, $("reset-amount").value]'), (await note()).includes('Base')], [[true, false, '3'], true]);
+await js('$("recovery-yes").click()'); check('whose Apply still works', (await sent()).map((m) => [m.id, m.to?.reset]), [['Idle', 259200]]);
+await answer('Idle', 'recovery', { kind: 'declined' }, { to: odd }); await js('$("recovery-no").click()'); await sleep(50);
+
 // ---- Settings ----
 await fresh(); await sent();
 const page = () => js('[...document.querySelectorAll("#settings .page:not([hidden])")].map((p) => p.id).join()');

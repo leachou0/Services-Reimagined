@@ -1,6 +1,6 @@
 //! Accounts that services run as: finding them, checking a password, and the right to log on as a service.
 //! All but `suggestions` and `computer` needs admin rights and is only used in the helper.
-use crate::control::{DOES_NOT_EXIST_ACCOUNT, UNCHECKED};
+use crate::control::{DOES_NOT_EXIST_ACCOUNT, NOT_FOUND_ELSEWHERE, UNCHECKED};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use windows::Win32::Foundation::{CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_NONE_MAPPED, HANDLE, NTSTATUS};
 use windows::Win32::NetworkManagement::NetManagement::{FILTER_NORMAL_ACCOUNT, MAX_PREFERRED_LENGTH, NetApiBufferFree, NetUserEnum, UF_ACCOUNTDISABLE, USER_INFO_1};
@@ -55,9 +55,18 @@ impl Sid {
         let (mut sid, mut size) = (vec![0u64; 16], 128u32);
         let (mut domain, mut length, mut kind) = (vec![0u16; 1024], 1024u32, SID_NAME_USE::default());
         unsafe { LookupAccountNameW(PCWSTR::null(), &whole, Some(PSID(sid.as_mut_ptr().cast())), &mut size, Some(PWSTR(domain.as_mut_ptr())), &mut length, &mut kind) }
-            .map_err(|e| match crate::control::number(e) { e if e == ERROR_NONE_MAPPED.0 => DOES_NOT_EXIST_ACCOUNT, e => UNCHECKED | e })?;
+            .map_err(|e| lookup_error(account, crate::control::number(e)))?;
         // Groups and the like cannot run a service.
         if kind == SidTypeUser { Ok(Sid(sid)) } else { Err(DOES_NOT_EXIST_ACCOUNT) }
+    }
+}
+/// Away from a company network, Windows often says only that it does not know the name.
+fn lookup_error(account: &str, code: u32) -> u32 {
+    let here = split(account).0.is_some_and(|d| d.eq_ignore_ascii_case(computer()));
+    match code {
+        c if c == ERROR_NONE_MAPPED.0 => if here { DOES_NOT_EXIST_ACCOUNT } else { NOT_FOUND_ELSEWHERE },
+        1355 | 1722 | 1789 => 1311, // no answer from the network that knows it
+        c => UNCHECKED | c,
     }
 }
 fn checked(status: NTSTATUS) -> Result<(), u32> { if status.is_ok() { Ok(()) } else { Err(unsafe { LsaNtStatusToWinError(status) }) } }
@@ -152,6 +161,14 @@ mod tests {
     fn only_users_are_found() {
         assert_eq!(Sid::find(r".\no such user").err(), Some(DOES_NOT_EXIST_ACCOUNT));
         assert_eq!(Sid::find(r"BUILTIN\Users").err(), Some(DOES_NOT_EXIST_ACCOUNT), "a group");
+    }
+    #[test]
+    fn an_unknown_company_account_may_only_be_out_of_reach() {
+        let here = format!(r"{}\ann", computer());
+        for local in ["ann", r".\ann", &here] { assert_eq!(lookup_error(local, 1332), DOES_NOT_EXIST_ACCOUNT); }
+        for far in [r"COMPANY\ann", "ann@company.example"] { assert_eq!(lookup_error(far, 1332), NOT_FOUND_ELSEWHERE); }
+        for code in [1355, 1722, 1789] { assert_eq!(lookup_error(r"COMPANY\ann", code), 1311); }
+        assert_eq!(lookup_error(r"COMPANY\ann", 5), UNCHECKED | 5);
     }
     #[test]
     fn a_check_that_did_not_work_is_not_called_a_wrong_password() {
