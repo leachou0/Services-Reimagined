@@ -1,64 +1,142 @@
-# Services Reimagined
+<div align="center">
 
-A fast Windows services manager with search. Built with Rust and WebView2.
+<img src="docs/banner.png" alt="Services Reimagined" width="720">
 
-## What it does
+<br>
 
-- **Search** with Ctrl+F, by name, description, path, maker or PID.
-- **Views and filters:** running, stopped, automatic but not running, startup type, not from Microsoft.
-- **Start, stop, pause, resume and restart,** also with start parameters. It first shows which other services stop too, and warns about services that Windows needs.
-- **Several at once:** select with Ctrl, Shift or Ctrl+A, then start, stop or restart them together. One question names everything that is touched, and they go one after the other in a safe order.
-- **Startup type:** automatic, delayed, manual or disabled.
-- **Account:** choose which account a service runs as. The password is checked before anything changes.
-- **If it fails:** choose what Windows does at each failure: restart the service, run a program, restart the PC or nothing. Every step has its own delay.
-- **Changes:** every setting changed in this app, with Undo.
-- **Snapshots:** save every startup type under a name, compare it with now later, and restore the ones you choose.
-- **Recent errors:** the last five problems of the chosen service, from the event log of Windows.
-- **Signed by:** who really signed the service's file, as Windows can prove it.
-- **Details:** command, account, what happens if it fails, what it needs, and what else stops with it.
-- **Live:** changes appear within about a second. F5 reads everything again.
-- **Right-click:** copy the name or path, or open the file's folder.
-- **Export** the list as CSV or text.
-- **Open with `svc`:** a switch in Settings, under Run Command, makes `svc` and `service.msc` open the app from the Run box (Win+R). `services.msc` still opens the app that comes with Windows. Turn the switch off before you delete the app, and on again if you move it.
-- **Light and dark themes** with six accent colors, or one of your own.
+<a href="#download"><img src="docs/btn-download.png" alt="Download" height="46"></a>
+<a href="#how-to-use"><img src="docs/btn-usage.png" alt="How to use" height="46"></a>
+<a href="#safety"><img src="docs/btn-safety.png" alt="Safety" height="46"></a>
+<a href="#license"><img src="docs/btn-license.png" alt="License" height="46"></a>
 
-"Not from Microsoft" goes by the digital signature of each file, not by the company name written in it, which anybody can fake. Drivers that Microsoft signs for other companies count as not from Microsoft. So do files whose signature cannot be checked: a few services run inside `svchost.exe`, and Windows does not say from which file. Others start through a program that only runs another file, such as `cmd.exe` or `rundll32.exe`. The app knows the usual ones, not every one there is. The check uses no network, so it does not notice a certificate that was withdrawn. If a service gets another DLL while the app is open, press F5 to check the new one.
+<br><br>
 
-Needs 64-bit Windows 10 or 11 and the Microsoft WebView2 Runtime, which Windows 11 includes. Settings are kept in `%LOCALAPPDATA%\ServicesApp`. Nothing is sent anywhere.
+<img src="docs/shot-main.png" alt="The list of services with views on the left and the details of Print Spooler on the right" width="860">
 
-## Admin rights
+*The Windows services app, rebuilt. Fast, clear, and with search.*
 
-Looking needs no admin rights. At the first change, Windows asks for permission. The app then starts a second copy of itself, without a window, that has admin rights and makes the changes. It ends when the window closes, or after 10 minutes without a change. A restart that has begun is always finished first.
+</div>
 
-Keep `ServicesReimagined.exe` in a folder that only admins can write to, such as `Program Files`. In a folder like Downloads, another program could replace it, and you would then give admin rights to the wrong program.
+## Features
 
-## Where things are kept
+- **Search.** Press Ctrl+F and type a name, description, path, maker or PID.
+- **Views and filters.** Running, stopped, automatic but not running, startup type, and everything that is not from Microsoft.
+- **Start, stop, pause, resume and restart.** The app first shows which other services stop too, and warns about services that Windows needs.
+- **Several at once.** Select services and start, stop or restart them together. See [Several services at once](#several-services-at-once).
+- **Undo.** Every setting you change in the app is listed, with an Undo button. See [Changes](#changes).
+- **Snapshots.** Save every startup type, compare it with now later, and restore what you choose. See [Snapshots](#snapshots).
+- **All the settings.** Startup type, account, start parameters, and what Windows does when a service fails.
+- **Recent errors.** The last five problems of a service, from the event log of Windows.
+- **Who signed it.** The app checks the digital signature of each file, not the company name written in it. See [Not from Microsoft](#not-from-microsoft).
+- **Live.** Changes appear within about a second.
+- **Export.** Save the list as CSV or text.
+- **Opens with `svc`.** Press Win+R and type `svc`, if you turn that on. See [Run Command](#run-command).
+- **Themes.** Light, dark or the same as Windows, with six accent colors or your own.
+- **Small.** About 1.3 MB, written in Rust.
 
-In `%LOCALAPPDATA%\ServicesApp`:
+<div align="center">
+<img src="docs/shot-search.png" alt="A search for print that finds three services" width="49%">
+<img src="docs/shot-errors.png" alt="A stopped backup service with its recent errors" width="49%">
+</div>
 
-- `changes.jsonl`: the list of changes. Start parameters and passwords are never written down.
-- `snapshots`: the snapshots you save, and one that the app saves before the first change after each start. The newest 20 of those automatic ones are kept. Yours stay until you delete them. They hold startup types only, not accounts or recovery steps.
+## Download
 
-The settings of per-user services, such as `CDPUserSvc_1a2b3`, are shown but cannot be changed here.
+There is no release yet. The first one is on its way. Until then you can [build it yourself](#build).
 
-## Accounts and passwords
+Made for 64-bit Windows 10 and 11, and tested on Windows 11. It needs the Microsoft WebView2 Runtime, which Windows 11 includes.
 
-A password goes to the part with admin rights and from there to Windows. The app does not keep it. So to go back to a user account with Undo, you type its password again. Checking a password counts as one sign-in, and too many wrong ones can lock an account.
+## How to use
+
+1. Pick a view on the left, or press <kbd>Ctrl</kbd> + <kbd>F</kbd> and type.
+2. Click a service to see its details on the right.
+3. Use the buttons at the top to start, stop or restart it.
+4. Change its startup type, account or failure steps in the details.
+
+Looking needs no admin rights. At your first change, Windows asks for permission.
+
+| Key | Action |
+| --- | --- |
+| <kbd>Ctrl</kbd> + <kbd>F</kbd> | Search |
+| <kbd>Esc</kbd> | Clear the search |
+| <kbd>↑</kbd> / <kbd>↓</kbd> | Move through the list. <kbd>Page Up</kbd>, <kbd>Page Down</kbd>, <kbd>Home</kbd> and <kbd>End</kbd> work too |
+| <kbd>Ctrl</kbd> + click | Select one more. <kbd>Shift</kbd> + click or <kbd>Shift</kbd> + <kbd>↓</kbd> selects a range |
+| <kbd>Ctrl</kbd> + <kbd>A</kbd> | Select all that are shown, while you are in the list |
+| <kbd>Shift</kbd> + <kbd>F10</kbd> | Menu of the chosen service |
+| <kbd>F5</kbd> | Read everything again |
+| <kbd>Ctrl</kbd> + <kbd>,</kbd> | Settings |
+
+Right-click a service to copy its name or path, or to open the folder of its file.
+
+### Several services at once
+
+Hold <kbd>Ctrl</kbd> or <kbd>Shift</kbd> and click. One question names everything that is touched, including services that need the ones you chose. The app then handles them one after the other, in a safe order.
+
+<div align="center">
+<img src="docs/shot-several.png" alt="A question that names the four services that will stop" width="49%">
+<img src="docs/shot-changes.png" alt="The list of changes, each with an Undo button" width="49%">
+</div>
+
+### Changes
+
+Open **Changes** at the bottom left to see every setting you changed in the app. Press **Undo** to go back. To go back to a user account you type its password again, because the app never keeps it.
+
+### Snapshots
+
+Open **Snapshots** and save every startup type under a name. Later, the app shows what is different now, and you choose what to restore.
+
+The app also saves one by itself before the first change after each start. It keeps the newest 20 of those. Yours stay until you delete them. Snapshots hold startup types only, not accounts or failure steps.
+
+<div align="center">
+<img src="docs/shot-snapshots.png" alt="A snapshot compared with now: three services have another startup type" width="49%">
+<img src="docs/shot-run.png" alt="Settings with the Run Command switch" width="49%">
+</div>
+
+### Run Command
+
+Turn on the switch under **Settings > Run Command**. Then press <kbd>Win</kbd> + <kbd>R</kbd>, type `svc` or `service.msc`, and press Enter. `services.msc` still opens the app that comes with Windows.
+
+Turn the switch off before you delete the app, and on again if you move it.
+
+### Accounts
+
+You can choose which account a service runs as. The app checks the password before anything changes. That check counts as one sign-in, and too many wrong ones can lock an account.
 
 A user account gets the right to log on as a service if it does not have it yet, as in Windows' own app. It keeps that right when you change the account again. A running service keeps its old account until it restarts.
 
-## Keys
+### If a service fails
 
-| Key | |
-|---|---|
-| Ctrl+F | Search |
-| Esc | Clear the search |
-| Arrows, Page Up, Page Down, Home, End | Move through the list |
-| Ctrl+click, Shift+click, Shift+Arrows | Select several |
-| Ctrl+A in the list | Select all that are shown |
-| Menu key or Shift+F10 | Menu of the chosen service |
-| F5 | Read everything again |
-| Ctrl+, | Settings |
+Choose what Windows does at each failure: restart the service, run a program, restart the PC or nothing. Every step has its own delay.
+
+### Not from Microsoft
+
+This filter goes by the digital signature of each file, because anybody can fake a company name. These count as not from Microsoft:
+
+- drivers that Microsoft signs for other companies
+- files whose signature cannot be checked. A few services run inside `svchost.exe`, and Windows does not say from which file
+- services that start through a program that only runs another file, such as `cmd.exe` or `rundll32.exe`. The app knows the usual ones, not every one there is
+
+The check uses no network, so it does not notice a certificate that was withdrawn. If a service gets another DLL while the app is open, press <kbd>F5</kbd> to check the new one.
+
+### Settings
+
+Open **Settings** at the bottom left to pick a theme and an accent color.
+
+<div align="center">
+<img src="docs/shot-settings.png" alt="Settings with Light, Dark and Same as Windows themes and a row of accent colors" width="49%">
+<img src="docs/shot-light.png" alt="The light theme with a blue accent" width="49%">
+</div>
+
+## Safety
+
+**Admin rights only for changes.** The window itself runs without them. At the first change, the app starts a second copy of itself, without a window, that has admin rights and makes the changes. It ends when the window closes, or after 10 minutes without a change. A restart that has begun is always finished first.
+
+**Keep the app in a safe folder.** Use a folder that only admins can write to, such as `Program Files`. In a folder like Downloads, another program could replace the file, and you would then give admin rights to the wrong program.
+
+**Passwords are never kept.** A password goes to the part with admin rights and from there to Windows. It is never written down. Neither are start parameters.
+
+**Nothing is sent anywhere.** The app has no account and no tracking, and does not go online. It keeps its settings, the list of changes and the snapshots in `%LOCALAPPDATA%\ServicesApp` on your computer.
+
+The settings of per-user services, such as `CDPUserSvc_1a2b3`, are shown but cannot be changed here.
 
 ## Build
 
@@ -70,8 +148,11 @@ tools\build.ps1 -Test    # all tests
 tools\compare.ps1        # compares the list with Windows' own, with -Signatures also the signatures
 tools\measure.ps1        # times 10 starts
 tools\dummy.ps1          # tests against real services that it installs and removes; asks for admin
+node tools\pictures.mjs  # makes the pictures on this page, with made-up services
 ```
 
 ## License
 
-MIT. The Inter font has its own license, in `assets\inter-LICENSE.txt`.
+[MIT](LICENSE). The interface font is [Inter](https://rsms.me/inter/), under the [SIL Open Font License](assets/inter-LICENSE.txt).
+
+Services Reimagined is not affiliated with Microsoft.
