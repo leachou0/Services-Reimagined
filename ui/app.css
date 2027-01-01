@@ -5,6 +5,9 @@
 .heading { flex: none; }
 .search { flex-basis: 300px; }
 
+.heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+#batch { display: flex; align-items: center; gap: 12px; color: var(--nav); font-size: 13px; font-variant-numeric: tabular-nums; }
+#batch[hidden] { display: none; }
 #split { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 12px; padding: 0 16px 16px 20px; }
 #table { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--well); overflow: hidden; }
 #columns, .row { display: grid; grid-template-columns: minmax(0, 1fr) 84px 136px 64px; align-items: center; column-gap: 12px; }
@@ -40,6 +43,10 @@ mark { border-radius: 3px; background: color-mix(in srgb, var(--accent) 34%, tra
 #details dl { display: grid; grid-template-columns: 88px minmax(0, 1fr); gap: 6px 10px; font-size: 13px; }
 #details dt { color: var(--soft); }
 #details dd { margin: 0; overflow-wrap: anywhere; }
+#details .group-list { display: grid; gap: 2px; margin: 12px 0 0; padding: 0; list-style: none; }
+#details .group-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; font-size: 13px; }
+#details .group-list .link { flex: 1; min-width: 0; margin: 0; }
+#details .group-list .state { margin: 0; flex: none; }
 #details .errors { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; font-size: 13px; overflow-wrap: anywhere; }
 #details .errors small { display: block; color: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
 #details .bad { color: var(--red); }

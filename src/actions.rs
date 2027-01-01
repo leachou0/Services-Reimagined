@@ -115,7 +115,7 @@ fn ended(folder: &std::path::Path, world: &impl World, command: &Value, outcome:
     world.refresh(match what { "recovery" => Job::Details, _ if is_setting(what) => Job::Reload { fully: false }, _ => Job::Look });
     answer(world, command, match outcome {
         Outcome::Declined => json!({ "kind": "declined" }),
-        Outcome::NoHelper(e) => json!({ "kind": "none", "text": format!("The part with admin rights could not start. Nothing was changed. {e}") }),
+        Outcome::NoHelper(e) => json!({ "kind": "none", "no_helper": true, "text": format!("The part with admin rights could not start. Nothing was changed. {e}") }),
         Outcome::Answer(mut a) => {
             if a["kind"] == "failed" || a["kind"] == "late" {
                 let at = name(a["at"].as_str().unwrap_or(""));

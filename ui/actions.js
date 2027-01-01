@@ -33,6 +33,32 @@ const Actions = (() => {
       strong: bad.length > 0,
     };
   }
-  return { fits, question };
+  const VERBS = { start: 'Start', stop: 'Stop', restart: 'Restart', pause: 'Pause', resume: 'Resume' };
+  const many = (n, word = 'service') => `${n} ${word}${n === 1 ? '' : 's'}`;
+  /** One action for several services: the steps in a safe order, who is left out, and the one question before it all.
+   *  `users` gives everyone that needs a service, also indirectly. */
+  function plan(act, picked, { users, busy, guard }) {
+    const ends = ['stop', 'restart'].includes(act), left = [], fit = [];
+    for (const s of picked) { const why = fits(s, busy(s))[act]; if (why) left.push({ s, why }); else fit.push({ s, all: users(s) }); }
+    // Whoever is needed by a service is needed by everyone that needs it, so the one with fewer users comes later in the chain.
+    fit.sort((a, b) => (['stop', 'pause'].includes(act) ? 1 : -1) * (a.all.length - b.all.length));
+    const steps = [];
+    for (const { s, all } of fit) {
+      const first = act === 'restart' && steps.find((x) => x.also.includes(s.id));
+      if (first) first.count++; else steps.push({ s, count: 1, also: ends ? all.filter((u) => u.state !== 'Stopped').map((u) => u.id) : [] });
+    }
+    if (!fit.length) return { steps, left, question: null };
+    const mine = picked.filter((s) => fit.some((x) => x.s === s)), others = ends ? [...new Set(fit.flatMap((x) => x.all))].filter((u) => u.state !== 'Stopped' && !mine.includes(u)) : [];
+    const bad = ends ? [...new Set([...mine, ...others].map((h) => guard[h.id.toLowerCase()]).filter(Boolean))] : [];
+    const one = others.length === 1, verb = VERBS[act], low = verb.toLowerCase();
+    return { steps, left, question: {
+      title: `${verb} ${many(mine.length)}?`,
+      text: [...bad, others.length && `${others.length} other running ${one ? 'service needs' : 'services need'} them and ${low}${one ? 's' : ''} too.`,
+        left.length && `${many(left.length, 'selected service')} ${left.length === 1 ? 'is' : 'are'} left out, because this is not possible there.`].filter(Boolean).join(' '),
+      list: [...mine.map((s) => s.name), ...others.map((u) => `${u.name} (${act === 'restart' && u.start === 'Disabled' ? 'disabled, will not start again' : 'needs one of them'})`)],
+      yes: others.length ? `${verb} all ${mine.length + others.length}` : `${verb} ${mine.length}`, strong: bad.length > 0,
+    } };
+  }
+  return { fits, question, plan, many };
 })();
 if (typeof module !== 'undefined') module.exports = Actions;

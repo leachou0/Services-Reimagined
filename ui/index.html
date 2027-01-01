@@ -44,6 +44,7 @@
   </div>
   <div class="heading">
     <div class="where"><h1 id="title">All services</h1><p id="shown" role="status">Reading services…</p></div>
+    <div id="batch" hidden><span id="batch-text" role="status"></span><button id="batch-end" class="chip">Skip the rest</button></div>
   </div>
   <div id="finder">
     <div class="search"><svg data-icon="search"></svg><input id="search" type="text" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="rows" placeholder="Search  (Ctrl+F)" aria-label="Search services by name, description, path or PID" spellcheck="false" autocomplete="off"><button id="clear-search" aria-label="Clear the search" hidden><svg data-icon="x"></svg></button></div>
@@ -52,7 +53,7 @@
   <div id="split">
     <div id="table">
       <div id="columns" role="group" aria-label="Sort by"></div>
-      <div id="rows" role="listbox" aria-label="Services" tabindex="0"></div>
+      <div id="rows" role="listbox" aria-multiselectable="true" aria-label="Services" tabindex="0"></div>
       <div class="nothing" id="nothing" hidden><b>No service matches</b><p>Try fewer letters or another word.</p><button class="chip" id="widen">Search all services</button></div>
     </div>
     <section id="details" aria-label="Details" tabindex="0"></section>
@@ -82,6 +83,8 @@
       <div><dt>Search</dt><dd><kbd>Ctrl</kbd><kbd>F</kbd></dd></div>
       <div><dt>Clear the search</dt><dd><kbd>Esc</kbd></dd></div>
       <div><dt>Move through the list</dt><dd><kbd>↑</kbd><kbd>↓</kbd></dd></div>
+      <div><dt>Select several</dt><dd><kbd>Ctrl</kbd> or <kbd>Shift</kbd> and click</dd></div>
+      <div><dt>Select more, or all</dt><dd><kbd>Shift</kbd><kbd>↓</kbd> <kbd>Ctrl</kbd><kbd>A</kbd></dd></div>
       <div><dt>First or last service</dt><dd><kbd>Home</kbd><kbd>End</kbd></dd></div>
       <div><dt>Menu of the chosen service</dt><dd><kbd>Shift</kbd><kbd>F10</kbd></dd></div>
       <div><dt>Read everything again</dt><dd><kbd>F5</kbd></dd></div>

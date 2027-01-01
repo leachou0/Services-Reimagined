@@ -178,6 +178,63 @@ await press('Enter');
 check('pressing it again does', (await sent()).length, 1);
 await fresh(); await sent();
 
+// ---- Selecting several ----
+const click = (id, mods = {}) => js(`find("${id}").row.dispatchEvent(new MouseEvent("click", { bubbles: true, ...${JSON.stringify(mods)} }))`);
+const selected = () => js('[...document.querySelectorAll("#rows [aria-selected=true]")].map((r) => r.service.id).sort()');
+const summary = () => js('$("ask").open ? [$("ask-title").textContent, $("ask-list").innerText.split("\\n").filter(Boolean), $("ask-no").hidden] : null');
+check('the list says that it takes several', await js('$("rows").ariaMultiSelectable'), 'true');
+await click('Base'); await click('Nerve', { ctrlKey: true }); await click('Idle', { ctrlKey: true });
+check('Ctrl+click adds', await selected(), ['Base', 'Idle', 'Nerve']);
+check('the details say how many', await js('$("details").querySelector("h1").textContent'), '3 services');
+await shot('several');
+await click('Idle', { ctrlKey: true }); check('and takes away', await selected(), ['Base', 'Nerve']);
+await click('Base'); await click('Idle', { shiftKey: true }); check('Shift+click takes everything between', await selected(), ['Base', 'Far', 'Idle']);
+await click('Far'); check('a plain click is one again', await selected(), ['Far']);
+await js('$("rows").focus()'); await press('ArrowDown', 8); await press('ArrowDown', 8); check('Shift+arrow extends', await selected(), ['Far', 'Idle', 'Mine']);
+await js('document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true }))'); check('Ctrl+A takes all', (await selected()).length, LIST.length);
+await press('Escape'); check('Esc goes back to one', (await selected()).length, 1);
+await js('$("search").value = "base"; $("search").focus()');
+check('Ctrl+A in the search is for its text', await js('$("search").dispatchEvent(new KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true, cancelable: true }))'), true);
+await js('$("search").value = ""; $("search").oninput()');
+await click('Base'); await click('Nerve', { ctrlKey: true }); await js('$("search").value = "base"; $("search").oninput()');
+check('what the search hides is not selected any more', [await selected(), await js('$("details").querySelector("h1").textContent')], [['Base'], 'Base']);
+await js('$("search").value = ""; $("search").oninput()'); check('and does not come back', await selected(), ['Base']);
+await click('Base'); await click('Far', { ctrlKey: true }); await js('find("Far").row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true }))');
+check('a right-click on one of them keeps them', [await selected(), await js('[...$("menu").children].map((b) => b.textContent)')], [['Base', 'Far'], ['Start', 'Stop', 'Restart', 'Pause', 'Resume']]);
+await js('$("menu").hidePopover(); find("Idle").row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })); $("menu").hidePopover()'); check('on another one it does not', await selected(), ['Idle']);
+
+await click('Base'); await click('Far', { ctrlKey: true }); await click('Evil', { ctrlKey: true }); await sent();
+await js('$("act-stop").click()'); check('one question for all', await js('[$("ask-title").textContent, $("ask-yes").textContent]'), ['Stop 3 services?', 'Stop all 4']);
+await shot('several-question');
+await js('$("ask-yes").click()');
+check('one at a time', (await sent()).map((m) => [m.do, m.id]), [['stop', 'Evil']]);
+check('the progress is shown', await js('[$("batch").hidden, $("batch-text").textContent]'), [false, 'Stopping 1 of 3']);
+await answer('Evil', 'stop', { kind: 'failed', text: 'Windows does not allow this.', stopped: [] });
+check('a failure does not end it', (await sent()).map((m) => m.id), ['Far']);
+await answer('Far', 'stop', { kind: 'done' }); check('what was shown goes along', (await sent()).map((m) => [m.id, m.also.sort(), m.sure]), [['Base', ['Far', 'User'], false]]);
+await answer('Base', 'stop', { kind: 'done' });
+check('the end names what did not work', await summary(), ['2 of 3 services stopped', ['</script><img src=x onerror=alert(1)>: Windows does not allow this.'], true]);
+check('and the progress goes', await js('$("batch").hidden')); await js('$("ask-yes").click()'); await sleep(50);
+
+const batch = async (act, ...ids) => { await click(ids[0]); for (const id of ids.slice(1)) await click(id, { ctrlKey: true }); await js(`$("act-${act}").click(); $("ask-yes").click()`); return (await sent()).map((m) => m.id); };
+await fresh(); await sent(); await batch('stop', 'Base', 'Far', 'Evil');
+await answer('Evil', 'stop', { kind: 'declined' });
+check('a no to UAC ends it all', [await sent(), await note(), await js('$("batch").hidden'), await summary()], [[], 'Nothing was changed. Windows needs your permission for this.', true, null]);
+await batch('stop', 'Base', 'Far', 'Evil'); await answer('Evil', 'stop', { kind: 'none', no_helper: true, text: 'The part with admin rights could not start.' });
+check('so does a helper that does not start', [await sent(), (await summary())?.[0]], [[], '0 of 3 services stopped']); await js('$("ask-yes").click()'); await sleep(50);
+await batch('stop', 'Base', 'Far', 'Evil'); await answer('Evil', 'stop', { kind: 'done' }); await sent(); await answer('Far', 'stop', { kind: 'lost' });
+check('so does a lost one, and the rest is named', [await sent(), (await summary())?.slice(0, 2)], [[], ['1 of 3 services stopped', ['Far: The connection to the part with admin rights ended. Check whether the action was carried out.', 'Base: Not tried any more.']]]); await js('$("ask-yes").click()'); await sleep(50);
+await batch('stop', 'Base', 'Far', 'Evil'); await answer('Evil', 'stop', { kind: 'also', users: ['Idle'] });
+check('a new user of a service is not stopped without asking', [(await sent()).map((m) => m.id), await asked()], [['Far'], null]);
+await js('$("batch-end").click()'); await answer('Far', 'stop', { kind: 'done' });
+check('the rest can be called off', [await sent(), (await summary())?.[1]], [[], ['</script><img src=x onerror=alert(1)>: Idle needs it now. Stop it on its own to decide.', 'Base: Not tried any more.']]); await js('$("ask-yes").click()'); await sleep(50);
+await batch('stop', 'Base', 'Far', 'Evil'); await call('onChange', { changed: [{ id: 'Far', state: 'Stopped', pid: 0, can_stop: false, can_pause: false }], removed: ['Evil'] }); await answer('Evil', 'stop', { kind: 'none', text: 'This service no longer exists.' });
+check('removed or already there', (await sent()).map((m) => m.id), ['Base']); await answer('Base', 'stop', { kind: 'done' });
+check('is not a failure of the others', (await summary())?.slice(0, 2), ['2 of 3 services stopped', ['</script><img src=x onerror=alert(1)>: This service no longer exists.']]); await js('$("ask-yes").click()'); await sleep(50);
+await fresh(); await sent(); await batch('restart', 'Nerve', 'Base'); await answer('Base', 'restart', { kind: 'done' }); await answer('Nerve', 'restart', { kind: 'done' });
+check('if all went well, a note is enough', [await note(), await summary()], ['2 services restarted.', null]);
+await fresh(); await sent();
+
 // ---- Start with parameters ----
 await pick('Idle'); await js('openActions()'); await js('[...$("menu").children].find((b) => b.textContent.startsWith("Start with")).click()');
 await js('$("words").value = "-a \\"b c\\""'); await js('$("words").focus()'); await press('Enter');

@@ -40,3 +40,47 @@ test('disabling names what will not start', () => {
   assert.deepEqual([q.title, q.list, q.yes], ['Disable X?', ['Y'], 'Disable']);
   assert.equal(A.question('disable', S(on), { ...plain, users: [Z] }), null, 'already disabled ones do not start anyway');
 });
+
+// ---- Several at once. Far needs User, User needs Base. ----
+const R = (id, more) => S({ id, name: id, ...on, ...more });
+const base = R('Base'), user = R('User'), far = R('Far'), lone = R('Lone'), idle = S({ id: 'Idle', name: 'Idle' });
+const needed = { Base: [far, user], User: [far] };
+const around = { users: (s) => needed[s.id] ?? [], busy: () => false, guard: { nerve: 'The network may stop working.' } };
+const plan = (act, ...list) => A.plan(act, list, around);
+const order = (p) => p.steps.map((x) => x.s.id);
+test('services stop before what they need', () => assert.deepEqual(order(plan('stop', base, far, lone, user)), ['Far', 'Lone', 'User', 'Base']));
+test('services start after what they need', () => {
+  const [b, u, f] = ['Base', 'User', 'Far'].map((id) => S({ id, name: id }));
+  const p = A.plan('start', [f, u, b], { ...around, users: (s) => ({ Base: [f, u], User: [f] })[s.id] ?? [] });
+  assert.deepEqual(order(p), ['Base', 'User', 'Far']);
+  assert.deepEqual(p.steps[0].also, [], 'starting stops nothing');
+});
+test('one restart covers the selected services that restart with it', () => assert.deepEqual(order(plan('restart', far, user, base, lone)), ['Base', 'Lone']));
+test('a circle still restarts once', () => {
+  const a = R('a'), b = R('b');
+  assert.equal(A.plan('restart', [a, b], { ...around, users: (s) => (s === a ? [b] : [a]) }).steps.length, 1);
+});
+test('services it does not fit are left out and said', () => {
+  const p = plan('stop', lone, idle);
+  assert.deepEqual([order(p), p.left.map((x) => [x.s.id, x.why])], [['Lone'], [['Idle', 'The service is not running.']]]);
+  assert.match(p.question.text, /1 selected service is left out/);
+  assert.equal(plan('stop', idle).question, null);
+});
+test('the question names everyone it touches once', () => {
+  const q = plan('stop', base, far).question;
+  assert.equal(q.title, 'Stop 2 services?');
+  assert.deepEqual(q.list, ['Base', 'Far', 'User (needs one of them)']);
+  assert.match(q.text, /1 other running service needs them and stops too/);
+  assert.deepEqual([q.yes, q.strong], ['Stop all 3', false]);
+});
+test('a service Windows needs makes it a warning, also if it only stops with another', () => {
+  const nerve = R('Nerve');
+  for (const p of [plan('stop', nerve, lone), A.plan('stop', [base, lone], { ...around, users: (s) => (s === base ? [nerve] : []) })]) {
+    assert.ok(p.question.strong); assert.match(p.question.text, /The network may stop working/);
+  }
+  assert.equal(plan('start', S({ id: 'Nerve', name: 'Nerve' }), idle).question.strong, false);
+});
+test('what is stopped already does not stop with it', () => {
+  const p = A.plan('stop', [base, lone], { ...around, users: (s) => (s === base ? [idle] : []) });
+  assert.deepEqual(p.steps.find((x) => x.s === base).also, []);
+});

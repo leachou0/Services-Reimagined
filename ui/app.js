@@ -32,6 +32,8 @@ let all = [], byId = new Map(), chosen = null, gone = false, shown = [], view = 
 /** Services with an action under way, and the startup types chosen but not applied. Both by name in small letters. */
 const work = new Map(), edits = new Map();
 const GUARD = JSON.parse($('guard').textContent);
+/** Every selected service. `chosen` is the one the keys move from. `anchor` is where a selection with Shift begins. */
+let picked = new Set(), anchor = null;
 const chips = new Set(), sort = { by: 'name', down: false };
 const find = (id) => byId.get(id.toLowerCase());
 
@@ -93,7 +95,7 @@ function addService(data) {
   const s = Model.prepare({ ...data, signed: null });
   s.signed = signOf(s);
   s.label = el('b'); s.stateCell = el('span'); s.startCell = el('span'); s.pidCell = el('span', { className: 'pid' });
-  s.row = el('div', { className: 'row', id: `row-${serial++}`, role: 'option', ariaSelected: 'false', onclick: () => choose(s) }, s.label, ' ', s.stateCell, ' ', s.startCell, ' ', s.pidCell);
+  s.row = el('div', { className: 'row', id: `row-${serial++}`, role: 'option', ariaSelected: 'false', onclick: (e) => choose(s, false, e.ctrlKey ? 'toggle' : e.shiftKey ? 'range' : '') }, s.label, ' ', s.stateCell, ' ', s.startCell, ' ', s.pidCell);
   s.row.service = s;
   fillRow(s);
   all.push(s);
@@ -113,12 +115,15 @@ function removeService(s) {
   edits.delete(s.id.toLowerCase());
   if (setup?.s === s) { const { kind } = setup; setup = null; $(kind).close(); notify(`${s.name} was removed.`); }
   if (asking === s && onYes) { $('ask').close(); notify(`${s.name} was removed.`); }
+  if (picked.size > 1 && picked.delete(s)) { s.row.ariaSelected = 'false'; if (chosen === s) lead([...picked].at(-1)); }
   if (chosen === s) { gone = true; $('rows').removeAttribute('aria-activedescendant'); $('search').removeAttribute('aria-activedescendant'); }
 }
 function draw(top) {
   const words = Model.split($('search').value), key = words.join(' ');
   shown = Model.find(all, { query: $('search').value, view, chips: [...chips], sort });
   for (const s of shown) if (s.marks !== key) { s.marks = key; s.label.replaceChildren(...marked(s, words)); }
+  // Nothing that is out of sight may be acted on.
+  if (picked.size > 1) { const seen = shown.filter((s) => picked.has(s)); if (seen.length < picked.size) { select(seen.length ? seen : [chosen]); drawDetails(true); drawActions(); readErrors(); } }
   const scroll = top ? 0 : $('rows').scrollTop;
   $('rows').replaceChildren(...shown.map((s) => s.row));
   $('rows').scrollTop = scroll;
@@ -160,11 +165,31 @@ function jump(s) {
   choose(s, true);
   $('details').focus({ focusVisible: false });
 }
-function choose(s, reveal) {
-  chosen?.row.setAttribute('aria-selected', 'false');
+/** Selects exactly these. */
+function select(list) {
+  for (const s of picked) s.row.setAttribute('aria-selected', 'false');
+  picked = new Set(list);
+  for (const s of picked) s.row.setAttribute('aria-selected', 'true');
+  if (!picked.has(chosen)) lead(list.at(-1));
+}
+function lead(s) {
   chosen = s; gone = false;
-  s.row.setAttribute('aria-selected', 'true');
   for (const id of ['rows', 'search']) $(id).setAttribute('aria-activedescendant', s.row.id);
+}
+/** The selected services in the order of the list, if there are several. */
+const group = () => (picked.size > 1 ? shown.filter((s) => picked.has(s)) : null);
+/** `how`: 'toggle' adds or takes away this one, 'range' takes everything from the anchor to it. */
+function choose(s, reveal, how) {
+  const from = shown.indexOf(anchor), to = shown.indexOf(s);
+  if (how === 'toggle' && chosen && !gone) {
+    const list = picked.has(s) && picked.size > 1 ? [...picked].filter((p) => p !== s) : [...picked, s];
+    if (list.includes(s)) lead(s);
+    select(list);
+    anchor = s;
+  } else if (how === 'range' && from >= 0 && to >= 0) {
+    lead(s);
+    select(shown.slice(Math.min(from, to), Math.max(from, to) + 1));
+  } else { lead(s); select([s]); anchor = s; }
   if (reveal) s.row.scrollIntoView({ block: 'nearest' });
   drawDetails(true);
   drawActions();
@@ -186,7 +211,7 @@ function signer(s) {
 /** Asks for the errors of the chosen service. Waits a moment, so passing by with an arrow key asks nothing, and a new error is in the log. */
 function readErrors() {
   clearTimeout(readErrors.timer);
-  readErrors.timer = setTimeout(() => { const s = target(); if (s) tell('errors', { id: s.id }); }, 200);
+  readErrors.timer = setTimeout(() => { const s = target(); if (s && !group()) tell('errors', { id: s.id }); }, 200);
 }
 function onErrors({ id, errors, problem }) {
   const s = find(id);
@@ -199,8 +224,21 @@ function errorList({ errors }) {
   if (!errors.length) return none('None in the event log of Windows.');
   return el('ul', { className: 'errors' }, ...errors.map((e) => el('li', {}, el('small', { textContent: new Date(e.time).toLocaleString() }), e.text)));
 }
+function drawGroup(list, top) {
+  const box = $('details'), key = JSON.stringify(list.map((s) => [s.id, s.name, s.state]));
+  if (!top && box.key === key) return;
+  box.key = key;
+  const on = list.filter(Model.live).length, focused = box.contains(document.activeElement);
+  box.replaceChildren(
+    el('h1', { textContent: `${list.length} services` }), el('p', { className: 'id', textContent: `${on} running, ${list.length - on} stopped` }),
+    el('ul', { className: 'group-list' }, ...list.map((s) => el('li', {}, el('button', { className: 'link', textContent: s.name, onclick: () => { if (find(s.id)) jump(s); } }), el('span', { className: stateClass(s), textContent: s.state })))),
+  );
+  if (focused) box.focus({ focusVisible: false });
+  if (top) box.scrollTop = 0;
+}
 function drawDetails(top) {
-  const s = chosen, box = $('details');
+  const s = chosen, box = $('details'), several = group();
+  if (several) { drawGroup(several, top); return; }
   if (!s || gone) { box.replaceChildren(el('div', { className: 'blank' }, el('p', { textContent: gone ? 'This service was removed.' : 'Choose a service to see its details.' }))); return; }
   // Redrawing would drop the focus and any selected text. Leave the panel alone if nothing in it changed.
   const stops = Model.dependents(all, s.id).filter((id) => Model.live(find(id)));
@@ -341,7 +379,83 @@ function startupEditor(s) {
     el('button', { id: 'cancel', className: 'chip', textContent: 'Cancel', disabled: isBusy(s), onclick: () => { edits.delete(key); drawDetails(); $('startup')?.focus({ focusVisible: false }); } })));
 }
 const target = () => (chosen && !gone ? chosen : null);
+
+// ---- Several services at once ----
+const GROUP = { id: '', name: '' }; // stands for all of them where a question is about one service
+const planFor = (act, list) => Actions.plan(act, list, { users: usersOf, busy: isBusy, guard: GUARD });
+const DOING = { start: ['Starting', 'started'], stop: ['Stopping', 'stopped'], restart: ['Restarting', 'restarted'], pause: ['Pausing', 'paused'], resume: ['Resuming', 'resumed'] };
+function performAll(act, list) {
+  if (batch) { notify('The app is still working on the last group.'); return; }
+  const { steps, left, question } = planFor(act, list);
+  if (!steps.length) { notify(`None of them: ${left[0].why}`); return; }
+  ask(GROUP, question, () => startBatch(steps.map(({ s, count, also }) => ({
+    s, count,
+    // Another step or program may have done it by now.
+    ready: (now) => (act === 'stop' ? now.state === 'Stopped' : act === 'start' && now.state === 'Running') || Actions.fits(now, isBusy(now))[act],
+    message: { do: act, id: s.id, also, sure: question.strong },
+  })), ...DOING[act]));
+}
+/** What runs now. Its parts go to the app one after the other, because the same service can be part of two of them. */
+let batch = null;
+function startBatch(parts, doing, did) {
+  batch = { parts, doing, did, at: -1, now: '', done: 0, total: parts.reduce((n, p) => n + p.count, 0), bad: [], off: false };
+  nextPart();
+}
+function nextPart() {
+  const b = batch;
+  for (;;) {
+    b.now = '';
+    const part = b.parts[++b.at];
+    if (!part || b.off) { endBatch(); return; }
+    const s = find(part.s.id), why = s ? part.ready(s) : 'It was removed.';
+    if (why === true) { b.done += part.count; continue; }
+    if (why) { b.bad.push(`${part.s.name}: ${why}`); continue; }
+    b.now = part.s.id.toLowerCase();
+    $('batch').hidden = false; $('batch-end').disabled = false;
+    setText($('batch-text'), `${b.doing} ${b.at + 1} of ${b.parts.length}`);
+    send(s, part.message);
+    return;
+  }
+}
+function partAnswered({ do: what, to, answer: a }, sent) {
+  const b = batch, { s, count } = b.parts[b.at], alone = `${ACTS[what] ?? 'Change'} it on its own to decide.`;
+  const bad = (text) => b.bad.push(`${s.name}: ${text}`);
+  const names = (ids) => ids.map((id) => find(id)?.name ?? id).join(', ');
+  switch (a.kind) {
+    case 'done': b.done += count; break;
+    case 'declined': b.off = true; if (b.done || b.bad.length) bad('Windows needs your permission for this.'); else b.no = true; break;
+    case 'lost': b.off = true; bad('The connection to the part with admin rights ended. Check whether the action was carried out.'); break;
+    // Nobody was asked about these, and the person may be elsewhere by now.
+    case 'also': { const fresh = a.users.filter((u) => !(sent.also ?? []).includes(u)); bad(`${names(fresh)} ${fresh.length === 1 ? 'needs' : 'need'} it now. ${alone}`); break; }
+    case 'sure': bad(`Windows needs it, or a service that stops with it. ${alone}`); break;
+    case 'changed': if (to && same(a.now, to)) b.done += count; else bad(`Another program changed it to ${startLabel(a.now)}.`); break;
+    case 'busy': bad('It is still busy with something else.'); break;
+    default: if (a.no_helper) b.off = true; bad([a.text || 'This did not work.', a.stopped?.length ? `Still stopped: ${a.stopped.join(', ')}.` : ''].filter(Boolean).join(' '));
+  }
+  nextPart();
+}
+function endBatch() {
+  const b = batch, list = [...b.bad, ...b.parts.slice(b.at).map((p) => `${p.s.name}: Not tried any more.`)];
+  batch = null;
+  $('batch').hidden = true;
+  redraw();
+  if (b.no) notify('Nothing was changed. Windows needs your permission for this.');
+  else if (list.length) ask(GROUP, { title: `${b.done} of ${Actions.many(b.total)} ${b.did}`, text: 'These were not:', list, yes: 'OK', only: true }, null);
+  else notify(`${Actions.many(b.total)} ${b.did}.`);
+}
+$('batch-end').onclick = () => { if (batch) { batch.off = true; $('batch-end').disabled = true; } };
+
 function drawActions() {
+  const several = group();
+  if (several) {
+    for (const b of document.querySelectorAll('[data-act]')) {
+      const n = several.filter((s) => !Actions.fits(s, isBusy(s))[b.dataset.act]).length;
+      b.ariaDisabled = n ? null : 'true';
+      b.title = n ? `${ACTS[b.dataset.act]} ${n} of ${several.length} selected services` : `${ACTS[b.dataset.act]} is not possible for any of them.`;
+    }
+    drawSetup();
+    return;
+  }
   const s = target(), why = s ? Actions.fits(s, isBusy(s)) : null;
   for (const b of document.querySelectorAll('[data-act]')) {
     const no = why ? why[b.dataset.act] : 'Choose a service first.';
@@ -350,8 +464,10 @@ function drawActions() {
   }
   drawSetup();
 }
-for (const b of document.querySelectorAll('[data-act]')) b.onclick = () => { const s = target(); if (s) perform(b.dataset.act, s); else notify('Choose a service first.'); };
+for (const b of document.querySelectorAll('[data-act]')) b.onclick = () => { const s = target(), several = group(); if (several) performAll(b.dataset.act, several); else if (s) perform(b.dataset.act, s); else notify('Choose a service first.'); };
 function actionEntries(s) {
+  const several = group();
+  if (several) return Object.entries(ACTS).map(([act, label]) => [label, () => performAll(act, several), several.some((one) => !Actions.fits(one, isBusy(one))[act]) ? '' : `${label} is not possible for any of them.`]);
   const why = Actions.fits(s, isBusy(s));
   return [...Object.entries(ACTS).map(([act, label]) => [label, () => perform(act, s), why[act]]), ['Start with parameters…', () => openParams(s), why.start]];
 }
@@ -555,13 +671,15 @@ function onAnswer(message) {
   const { id, do: what, to, undoes, answer: a } = message;
   const sent = work.get(id.toLowerCase());
   work.delete(id.toLowerCase());
-  const s = find(id);
+  const s = find(id), ofGroup = batch?.now === id.toLowerCase();
+  if (!s && ofGroup) { partAnswered(message, sent); return; }
   if (!s) { notify(a.text || (a.kind === 'done' ? 'Done. The service is gone now.' : 'This service was removed.')); return; }
   const before = s.state, login = loginOf(s), setting = ['account', 'recovery'].includes(what), now = a.kind === 'done' ? to : a.kind === 'changed' ? a.now : null;
   if (a.kind === 'done' && what === 'startup') { Object.assign(s, to); edits.delete(id.toLowerCase()); }
   if (setting && now) Object.assign(s, what === 'account' ? now : { recovery: now });
   fillRow(s); redraw();
   if (s === chosen) readErrors();
+  if (ofGroup) { partAnswered(message, sent); return; }
   if (setting) { onSetup(s, message, sent, login); return; }
   const again = (q, more) => ask(s, q, () => send(s, { ...sent, ...more }), true);
   switch (a.kind) {
@@ -629,11 +747,11 @@ addEventListener('contextmenu', (e) => {
   const clicked = e.target.closest?.('.row')?.service, byKey = !clicked && [$('rows'), $('search')].includes(e.target) && chosen && !gone && shown.includes(chosen);
   const s = clicked ?? (byKey ? chosen : null);
   if (!s) return;
-  if (s !== chosen || gone) choose(s);
+  if (gone || !picked.has(s)) choose(s);
   if (byKey) s.row.scrollIntoView({ block: 'nearest' });
   const box = s.row.getBoundingClientRect(), [x, y] = byKey ? [box.left + 24, box.bottom] : [e.clientX, e.clientY];
   const copy = (what) => () => tell('copy', { id: s.id, what });
-  openMenu($('menu'), [...actionEntries(s), ['Copy name', copy('name')], ['Copy service name', copy('id')], ['Copy path', copy('path')], ['Open file location', () => tell('folder', { id: s.id })]], x, y, byKey ? e.target : $('rows'));
+  openMenu($('menu'), group() ? actionEntries(s) : [...actionEntries(s), ['Copy name', copy('name')], ['Copy service name', copy('id')], ['Copy path', copy('path')], ['Open file location', () => tell('folder', { id: s.id })]], x, y, byKey ? e.target : $('rows'));
 });
 $('export').onclick = () => {
   const save = (kind) => () => { if (shown.length) tell('export', { kind, ids: shown.map((s) => s.id) }); else notify('There is nothing in the list to export.'); };
@@ -718,16 +836,18 @@ addEventListener('keydown', (e) => {
   if (e.ctrlKey) {
     if (key === 'f') { e.preventDefault(); $('search').focus(); $('search').select(); }
     if (key === ',') { e.preventDefault(); openSettings(); }
+    if (key === 'a' && e.target === $('rows') && shown.length) { e.preventDefault(); if (!shown.includes(chosen)) lead(shown[0]); select([...shown]); drawDetails(true); drawActions(); }
     return;
   }
   const typing = e.target === $('search');
   if (e.key === 'Escape' && $('search').value) { $('search').value = ''; draw(true); return; }
+  if (e.key === 'Escape' && group()) { choose(chosen, true); return; }
   if (!typing && e.target !== $('rows')) return;
   const last = shown.length - 1, i = gone ? -1 : shown.indexOf(chosen);
   const to = { ArrowDown: i + 1, ArrowUp: i < 0 ? 0 : i - 1, PageDown: i + 12, PageUp: i - 12, ...(typing ? {} : { Home: 0, End: last }) }[e.key];
   if (to === undefined || last < 0) return;
   e.preventDefault();
-  choose(shown[Math.max(0, Math.min(last, to))], true);
+  choose(shown[Math.max(0, Math.min(last, to))], true, e.shiftKey ? 'range' : '');
 });
 
 /** For tools/measure.ps1. Types like a person would and times each letter: the work itself, and until the next frame. */
