@@ -21,7 +21,7 @@ if (-not $Log) {
         if (-not (Test-Path $Built)) { throw 'the test service was not built' }
         $env:CARGO_ENCODED_RUSTFLAGS = $null
     }
-    $Tests = '-'
+    $Tests = 'none' # not '-': PowerShell refuses that as a value and ends before the script starts
     if ($mode -eq 'InstallAndTest') {
         Push-Location $root
         try { $made = cmd /c 'cargo test --no-run --message-format json 2>nul' | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object { $_.executable -and $_.profile.test } | Select-Object -Last 1 } finally { Pop-Location }
