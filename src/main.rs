@@ -2,6 +2,7 @@
 mod accounts;
 mod actions;
 mod client;
+mod commands;
 mod control;
 mod errors;
 mod export;
@@ -255,6 +256,7 @@ fn run(measure: Option<String>) -> Result<(), String> {
                     "copy" => copy(&to, owner, &message),
                     "folder" => open_folder(to.clone(), message["id"].as_str().unwrap_or("")),
                     "open" => { let (to, name) = (to.clone(), message["what"].as_str().unwrap_or("").to_string()); std::thread::spawn(move || if let Err(e) = shell::open_link(&name) { notify(&to, &e); }); }
+                    "commands" | "set_commands" => { let (to, on) = (to.clone(), message["on"].as_bool()); std::thread::spawn(move || run_in_page(&to, "onCommands", &commands::answer(on))); }
                     "export" => export(to.clone(), owner, &message),
                     "frame" => if let Some(new) = message["color"].as_str().and_then(page::color).filter(|c| *c != shade) {
                         shade = new;

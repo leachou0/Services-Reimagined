@@ -876,7 +876,14 @@ settings.onpointerdown = (e) => {
   const b = settings.getBoundingClientRect();
   if (e.target === settings && (e.clientX < b.left || e.clientX > b.right || e.clientY < b.top || e.clientY > b.bottom)) settings.close();
 };
+function onCommands({ on, taken, problem }) {
+  const box = $('run-commands');
+  box.checked = on; box.disabled = false;
+  $('run-why').textContent = problem ? `This did not work. ${problem}` : taken.length ? `Another program already uses ${taken.join(' and ')}.` : '';
+}
+$('run-commands').onchange = (e) => { e.target.disabled = true; tell('set_commands', { on: e.target.checked }); };
 for (const button of settings.querySelectorAll('[data-page]')) button.onclick = () => {
+  if (button.dataset.page === 'keyboard') tell('commands');
   for (const b of settings.querySelectorAll('[data-page]')) {
     b.setAttribute('aria-current', String(b === button));
     $(`page-${b.dataset.page}`).hidden = b !== button;

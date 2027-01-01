@@ -504,7 +504,13 @@ await js('(() => { const p = document.querySelector("#accents input[type=color]"
 check('a custom color applies', await js('[getComputedStyle(document.documentElement).getPropertyValue("--pick").trim(), document.documentElement.dataset.accent, document.querySelector("#accents .custom input").checked]'), ['#12ab34', 'custom', true]);
 await visit('/'); check('and survives a restart', await js('getComputedStyle(document.documentElement).getPropertyValue("--pick").trim()'), '#12ab34');
 await js('openSettings(); document.querySelector("#accents input").click()'); await sleep(300); await shot('settings');
-await go('keyboard'); check('one page at a time', await page(), 'page-keyboard'); await sleep(300); await shot('settings-keyboard');
+await sent(); await go('keyboard'); check('one page at a time', await page(), 'page-keyboard');
+check('the switch asks how it stands', [await sent(), await js('$("run-commands").disabled')], [[{ do: 'commands' }], true]);
+await call('onCommands', { on: false, taken: [] }); check('off at first', await js('[$("run-commands").checked, $("run-commands").disabled, $("run-why").textContent]'), [false, false, '']);
+await js('$("run-commands").click()'); check('on', await sent(), [{ do: 'set_commands', on: true }]);
+await call('onCommands', { on: true, taken: ['svc'] }); check('a taken one is said', await js('[$("run-commands").checked, $("run-why").textContent]'), [true, 'Another program already uses svc.']);
+await js('$("run-commands").click()'); await sent(); await call('onCommands', { on: true, taken: [], problem: 'Access is denied.' }); check('a failure is said and the switch tells the truth', await js('[$("run-commands").checked, $("run-why").textContent]'), [true, 'This did not work. Access is denied.']);
+await call('onCommands', { on: true, taken: [] }); await sleep(300); await shot('settings-keyboard');
 await go('apps'); await sleep(300); await shot('settings-apps'); await sent();
 check('Tinderust is listed', await js('$("apps").innerText.includes("Tinderust")'));
 await js('$("apps").querySelector("button").click()');
