@@ -109,6 +109,14 @@ impl Drop for Grant {
 }
 #[cfg(test)]
 pub fn may_log_on(account: &str) -> Result<bool, u32> { Policy::open()?.has(&Sid::find(account)?) }
+/// Only for the user that the tests make.
+#[cfg(test)]
+pub fn take_right(account: &str) -> Result<(), u32> {
+    assert!(account.ends_with("SvcAppTestAcct"));
+    let (sid, policy) = (Sid::find(account)?, Policy::open()?);
+    if policy.has(&sid)? { checked(unsafe { LsaRemoveAccountRights(policy.0, sid.get(), false, Some(&[right()])) })?; }
+    Ok(())
+}
 
 /// Signs in once, the way Windows does when the service starts.
 pub fn check_password(account: &str, password: &str) -> Result<(), u32> {

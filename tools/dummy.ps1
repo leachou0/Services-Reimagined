@@ -2,7 +2,8 @@
 #   tools\dummy.ps1 -InstallAndTest   installs them and runs the tests that need admin
 #   tools\dummy.ps1 -Cycle            remove, 10 s, install, 10 s, remove
 #   tools\dummy.ps1 -Remove
-# It touches only the names below and C:\Program Files\SvcAppTest.
+# For the tests it also makes a local user, SvcAppTestAcct, with a random password, and removes it right after them.
+# It touches only the names below, that user with its profile, and C:\Program Files\SvcAppTest.
 param([switch]$InstallAndTest, [switch]$Cycle, [switch]$Remove, [string]$Built, [string]$Tests, [string]$Log)
 $ErrorActionPreference = 'Stop'
 $names = 'SvcAppTest', 'SvcAppTestUser', 'SvcAppTestSlow', 'SvcAppTestEnds'
@@ -35,6 +36,30 @@ if (-not $Log) {
     return
 }
 
+$user = 'SvcAppTestAcct'; $about = 'For testing the Services app. Safe to delete.'
+function Get-TestUser {
+    $u = Get-LocalUser $user -ErrorAction SilentlyContinue
+    if ($u -and $u.Description -ne $about) { throw "a user named $user exists that this script did not make" }
+    $u
+}
+function Remove-TestUser {
+    $u = Get-TestUser
+    if (-not $u) { return }
+    # Windows makes a profile folder when a service runs as a user. It can stay loaded for a moment.
+    for ($i = 0; $i -lt 20; $i++) {
+        $its = Get-CimInstance Win32_UserProfile -Filter "SID='$($u.SID.Value)'"
+        if (-not $its) { break }
+        if (-not $its.Loaded) { try { $its | Remove-CimInstance } catch { "profile: $($_.Exception.Message)" } }
+        Start-Sleep 1
+    }
+    Remove-LocalUser -SID $u.SID
+}
+function Add-TestUser {
+    $bytes = New-Object byte[] 24; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $password = [Convert]::ToBase64String($bytes) + 'aA1!'
+    $null = New-LocalUser $user -Password (ConvertTo-SecureString $password -AsPlainText -Force) -Description $about -PasswordNeverExpires -UserMayNotChangePassword
+    $password
+}
 function Get-Ours { Get-CimInstance Win32_Service | Where-Object { $names -contains $_.Name } }
 function Assert-Ours { foreach ($s in Get-Ours) { if ($s.PathName -ne "`"$exe`"") { throw "$($s.Name) belongs to something else: $($s.PathName)" } } }
 function Remove-Ours {
@@ -63,14 +88,23 @@ function Install-Ours {
         if ($made.ReturnValue) { throw "$n could not be made: error $($made.ReturnValue)" }
     }
 }
-function Show-Left { "left: $(@(Get-Ours).Count) services, folder $(if (Test-Path $folder) { 'still there' } else { 'gone' }), $(@(Get-Process SvcAppTest -ErrorAction SilentlyContinue).Count) processes" }
+function Show-Left { "left: $(@(Get-Ours).Count) services, folder $(if (Test-Path $folder) { 'still there' } else { 'gone' }), $(@(Get-Process SvcAppTest -ErrorAction SilentlyContinue).Count) processes, $(@(Get-LocalUser $user -ErrorAction SilentlyContinue).Count) users, $(@(Get-ChildItem C:\Users -Filter "$user*" -Force).Count) profiles" }
 
 try {
     & {
         switch ($mode) {
-            'InstallAndTest' { Install-Ours; "installed: $(@(Get-Ours).Name -join ', ')"; cmd /c "`"$Tests`" --ignored --test-threads=1 --nocapture control::real 2>&1"; "tests ended with $LASTEXITCODE" }
+            'InstallAndTest' {
+                Install-Ours; "installed: $(@(Get-Ours).Name -join ', ')"
+                Remove-TestUser
+                try {
+                    $env:SVCAPPTEST_PASSWORD = Add-TestUser # only this process and the tests see it
+                    cmd /c "`"$Tests`" --ignored --test-threads=1 --nocapture control::real:: 2>&1"; "tests ended with $LASTEXITCODE"
+                    cmd /c "`"$Tests`" --ignored --nocapture control::after:: 2>&1"; "taking the right back ended with $LASTEXITCODE"
+                } finally { $env:SVCAPPTEST_PASSWORD = $null; Remove-TestUser }
+                Show-Left
+            }
             'Cycle' { Remove-Ours; "removed $(Get-Date -Format HH:mm:ss)"; Start-Sleep 10; Install-Ours; "installed $(Get-Date -Format HH:mm:ss)"; Start-Sleep 10; Remove-Ours; "removed $(Get-Date -Format HH:mm:ss)"; Show-Left }
-            'Remove' { Remove-Ours; Show-Left }
+            'Remove' { Remove-Ours; Remove-TestUser; Show-Left }
         }
     } | Out-File $Log -Encoding utf8
 } catch { "FAILED: $($_.Exception.Message)" | Out-File $Log -Append -Encoding utf8; Show-Left | Out-File $Log -Append -Encoding utf8 }

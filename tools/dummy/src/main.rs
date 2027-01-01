@@ -58,6 +58,11 @@ unsafe extern "system" fn service(count: u32, args: *mut PWSTR) {
         let (exit, own) = match args.get(1).map(String::as_str) { Some("7") => (7, 0), Some("own") => (1066, 7), _ => (0, 0) };
         return say(SERVICE_STOPPED, Duration::ZERO, exit, own);
     }
+    if args.get(1).is_some_and(|a| a == "crash") {
+        // Ends without telling Windows, which is what Windows calls a failure.
+        std::thread::sleep(Duration::from_secs(2));
+        std::process::exit(1);
+    }
     let _ = stop.recv();
     if name.eq_ignore_ascii_case("SvcAppTestSlow") && !block {
         say(SERVICE_STOP_PENDING, Duration::from_secs(45), 0, 0);

@@ -292,10 +292,22 @@ mod tests {
     }
 }
 
+/// Run by the script after the tests: the right of the test user must not outlive that user.
+#[cfg(test)]
+mod after {
+    #[test]
+    #[ignore = "needs tools\\dummy.ps1"]
+    fn the_test_user_loses_its_right() {
+        crate::accounts::take_right(r".\SvcAppTestAcct").unwrap();
+        assert_eq!(crate::accounts::may_log_on(r".\SvcAppTestAcct"), Ok(false));
+    }
+}
+
 /// Against real Windows, as admin, with the services that tools\dummy.ps1 installs. Run by that script.
 #[cfg(test)]
 mod real {
     use super::*;
+    use crate::accounts::may_log_on;
     use crate::jobs::{Act, Answer, Command, run};
     use std::cell::Cell;
 
@@ -321,6 +333,106 @@ mod real {
     fn args(a: &[&str]) -> Act { Act::Start { args: a.iter().map(|a| a.to_string()).collect() } }
     const DONE: Answer = Answer::Done { old: None, exit: None, granted: false };
 
+    const ID: &str = "SvcAppTest";
+    const USER: &str = r".\SvcAppTestAcct";
+    fn login(account: &str) -> Setting { Setting::Login(Login { account: account.into(), desktop: false }) }
+    fn now(kind: &str) -> Setting { only().setting(ID, kind).unwrap() }
+    fn change(to: &Setting, password: Option<&str>) -> Answer {
+        let act = Act::Change { to: to.clone(), seen: now(to.kind()), password: password.map(|p| Secret(p.into())) };
+        run(&only(), &Command { id: ID.into(), act, sure: true }, &|| {})
+    }
+    fn pid() -> u32 { reader::states().unwrap().into_iter().find(|s| s.id == ID).unwrap().pid }
+    /// Starts it, tells whose process it is, and stops it. By number, because names differ between languages.
+    fn runs_as() -> String {
+        assert_eq!(go(ID, args(&[])), DONE);
+        let ask = format!("(Invoke-CimMethod (Get-CimInstance Win32_Process -Filter 'ProcessId={}') GetOwnerSid).Sid", pid());
+        let owner = std::process::Command::new("powershell").args(["-NoProfile", "-Command", &ask]).output().unwrap().stdout;
+        assert_eq!(go(ID, Act::Stop { also: vec![] }), DONE);
+        String::from_utf8_lossy(&owner).trim().into()
+    }
+    /// Puts account and recovery back, also if a test fails.
+    struct Back;
+    impl Drop for Back {
+        fn drop(&mut self) { let _ = change(&Setting::Recovery(Recovery::default()), None); let _ = change(&login(r"NT AUTHORITY\LocalService"), None); }
+    }
+    fn failed(code: u32) -> Answer { Answer::Failed { code: code as u64, at: ID.into(), still_stopped: vec![] } }
+
+    #[test]
+    #[ignore = "needs tools\\dummy.ps1"]
+    fn built_in_accounts() {
+        let _back = Back;
+        for (account, sid) in [("LocalSystem", "S-1-5-18"), (r"NT AUTHORITY\NetworkService", "S-1-5-20"), (r"NT AUTHORITY\LocalService", "S-1-5-19"), (r"NT SERVICE\SvcAppTest", "S-1-5-80-")] {
+            let old = now("account");
+            assert_eq!(change(&login(account), None), Answer::Done { old: Some(old), exit: None, granted: false }, "{account}");
+            assert!(now("account").same(&login(account)));
+            let owner = runs_as();
+            assert!(owner == sid || (sid.ends_with('-') && owner.starts_with(sid)), "{account}: {owner}");
+        }
+    }
+    #[test]
+    #[ignore = "needs tools\\dummy.ps1"]
+    fn a_user_account_and_its_password() {
+        let _back = Back;
+        let password = std::env::var("SVCAPPTEST_PASSWORD").unwrap();
+        let old = now("account");
+        assert_eq!(may_log_on(USER), Ok(false));
+        assert_eq!(change(&login(USER), Some("wrong")), failed(1326));
+        assert_eq!((now("account"), may_log_on(USER)), (old.clone(), Ok(false)), "nothing is left of a failed change");
+        assert_eq!(change(&login(USER), None), Answer::NeedsPassword);
+        assert_eq!(change(&login(r".\SvcAppTestNobody"), Some("x")), failed(DOES_NOT_EXIST_ACCOUNT));
+        assert_eq!(now("account"), old);
+        assert_eq!(change(&login("SvcAppTestAcct"), Some(&password)), Answer::Done { old: Some(old), exit: None, granted: true });
+        assert!(now("account").same(&login(USER)), "{:?}", now("account"));
+        assert!(runs_as().starts_with("S-1-5-21-"));
+        assert_eq!(change(&login(USER), Some("wrong")), failed(1326));
+        assert_eq!(may_log_on(USER), Ok(true), "a right from before stays");
+        assert!(matches!(change(&login(USER), Some(&password)), Answer::Done { granted: false, .. }));
+        assert!(runs_as().starts_with("S-1-5-21-"), "and the right password still works");
+    }
+    #[test]
+    #[ignore = "needs tools\\dummy.ps1"]
+    fn windows_on_the_desktop() {
+        let _back = Back;
+        let bits = || status_of(&open(ID, SERVICE_QUERY_STATUS).unwrap()).unwrap().dwServiceType.0;
+        let system = |desktop| Setting::Login(Login { account: "LocalSystem".into(), desktop });
+        for (desktop, wanted) in [(true, 0x110), (false, 0x10), (true, 0x110)] {
+            assert!(matches!(change(&system(desktop), None), Answer::Done { .. }));
+            assert_eq!((now("account"), bits()), (system(desktop), wanted));
+        }
+        assert!(matches!(change(&login(r"NT AUTHORITY\LocalService"), None), Answer::Done { .. }));
+        assert_eq!(bits(), 0x10, "both at once");
+    }
+    #[test]
+    #[ignore = "needs tools\\dummy.ps1"]
+    fn recovery_is_stored_exactly_and_removed_completely() {
+        let _back = Back;
+        // One step restarts the PC. The service must not run while that is set.
+        assert_eq!(state(ID), "Stopped");
+        let all = Recovery { reset: 90, steps: vec![(Step::Restart, 1500), (Step::Program, 1), (Step::Reboot, 60_000), (Step::Nothing, 0)], program: r#""C:\no such\a.exe" /x "y z""#.into(), message: "Hello İ".into(), on_errors: true };
+        let first = Setting::Recovery(all.clone());
+        assert!(matches!(change(&first, None), Answer::Done { .. }));
+        assert_eq!(now("recovery"), first);
+        // Only the time: everything else must stay as it is.
+        let time = Setting::Recovery(Recovery { reset: u32::MAX, ..all });
+        assert!(matches!(change(&time, None), Answer::Done { .. }));
+        assert_eq!(now("recovery"), time);
+        let none = Setting::Recovery(Recovery::default());
+        assert_eq!(change(&none, None), Answer::Done { old: Some(time), exit: None, granted: false });
+        let Setting::Recovery(r) = now("recovery") else { panic!() };
+        assert!(r.steps.iter().all(|(step, _)| *step == Step::Nothing) && r.program.is_empty() && r.message.is_empty() && !r.on_errors, "{r:?}");
+        assert_eq!(state(ID), "Stopped", "it never ran");
+    }
+    #[test]
+    #[ignore = "needs tools\\dummy.ps1"]
+    fn windows_restarts_it_after_a_crash() {
+        let _back = Back;
+        assert!(matches!(change(&Setting::Recovery(Recovery { reset: 60, steps: vec![(Step::Restart, 1000)], ..Default::default() }), None), Answer::Done { .. }));
+        assert_eq!(go(ID, args(&["crash"])), DONE);
+        let first = pid();
+        for _ in 0..80 { if state(ID) == "Running" && pid() != first { break; } only().rest(250); }
+        assert!(state(ID) == "Running" && pid() != first && first != 0, "{first} then {}", pid());
+        assert_eq!(go(ID, Act::Stop { also: vec![] }), DONE);
+    }
     #[test]
     fn other_services_are_refused() { assert!(std::panic::catch_unwind(|| only().stop("Spooler")).is_err()); }
     #[test]
