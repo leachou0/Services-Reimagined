@@ -14,7 +14,7 @@ fn values((s, d): &Row) -> [String; 8] {
     let triggered = d.is_some_and(|d| d.triggers > 0) && s.start != Some(Start::Disabled);
     let start = s.start.map_or("Unavailable".into(), |t| format!("{t:?}{}", if s.delayed { " (delayed)" } else if triggered { " (trigger)" } else { "" }));
     let pid = if s.pid == 0 { String::new() } else { s.pid.to_string() };
-    [s.name.clone(), s.id.clone(), s.state.clone(), start, pid, s.account.clone(), s.path.clone(), d.map(|d| d.about.clone()).unwrap_or_default()]
+    [s.name.clone(), s.id.clone(), s.state.clone(), start, pid, s.account.clone(), s.path.clone(), d.and_then(|d| d.about.clone()).unwrap_or_default()]
 }
 /// One CSV value. A leading ' stops spreadsheets from running text as a formula.
 fn cell(value: &str) -> String {
@@ -105,7 +105,7 @@ mod tests {
     #[test]
     fn rows_carry_every_column() {
         let s = Service { id: "X".into(), name: "My X".into(), state: "Running".into(), pid: 7, start: Some(Start::Automatic), delayed: true, path: "C:\\x.exe".into(), account: "LocalSystem".into(), ..Default::default() };
-        let d = Detail { about: "Does\tthings\r\nwell".into(), ..Default::default() };
+        let d = Detail { about: Some("Does\tthings\r\nwell".into()), ..Default::default() };
         assert!(csv(&[(&s, Some(&d))]).ends_with("\r\nMy X,X,Running,Automatic (delayed),7,LocalSystem,C:\\x.exe,\"Does\tthings\r\nwell\"\r\n"));
         assert!(text(&[(&s, Some(&d))]).ends_with("\r\nMy X\tX\tRunning\tAutomatic (delayed)\t7\tLocalSystem\tC:\\x.exe\tDoes things  well\r\n"));
     }

@@ -14,4 +14,5 @@ test('automatic but not running', () => assert.deepEqual(ids({ view: 'idle' }), 
 test('dependents include indirect ones, whatever the case', () => assert.deepEqual(M.dependents(all, 'RpcSs').sort(), ['Fax', 'Spooler']));
 test('a dependency circle ends', () => assert.deepEqual(M.dependents([S('a', 'a', { needs: ['b'] }), S('b', 'b', { needs: ['a'] })], 'a'), ['b']));
 test('a disabled service never claims to start by trigger', () => { assert.equal(M.startText({ start: 'Disabled', triggers: 2 }), 'Disabled'); assert.equal(M.startText({ start: 'Manual', triggers: 2 }), 'Manual (trigger)'); });
+test('Korean syllables stay whole', () => { assert.notEqual(M.fold('한'), M.fold('호')); assert.equal(M.fold('한글').length, 2); });
 test('overlapping words are marked once', () => assert.deepEqual(M.hits('print spooler', ['print', 'rint']), [[0, 5]]));

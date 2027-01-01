@@ -20,7 +20,7 @@ for (const svg of document.querySelectorAll('svg[data-icon]')) paint(svg, svg.da
 
 const VIEW_NAMES = { all: 'All services', running: 'Running', stopped: 'Stopped', idle: 'Automatic, not running', auto: 'Automatic', manual: 'Manual', disabled: 'Disabled' };
 const CHIP_NAMES = { other: 'Not from Microsoft', trigger: 'Trigger start', delayed: 'Delayed start' };
-let all = [], byId = new Map(), chosen = null, gone = false, shown = [], view = 'all', detailed = false, serial = 0;
+let all = [], byId = new Map(), chosen = null, gone = false, shown = [], view = 'all', detailed = false, serial = 0, failure = '';
 const chips = new Set(), sort = { by: 'name', down: false };
 const find = (id) => byId.get(id.toLowerCase());
 
@@ -106,7 +106,7 @@ function draw(top) {
   $('widen').hidden = view === 'all' && !chips.size;
   $('clear-search').hidden = !$('search').value;
   $('title').textContent = VIEW_NAMES[view];
-  setText($('shown'), shown.length === all.length ? `${all.length} services` : `${shown.length} of ${all.length} services`);
+  setText($('shown'), failure && !all.length ? failure : shown.length === all.length ? `${all.length} services` : `${shown.length} of ${all.length} services`);
   for (const head of $('columns').children) { head.setAttribute('aria-pressed', head.dataset.by === sort.by); head.classList.toggle('up', sort.down); }
   for (const chip of $('smart').children) chip.setAttribute('aria-pressed', chips.has(chip.dataset.chip));
   for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-current', b.dataset.view === view);
@@ -131,7 +131,7 @@ function links(names) {
   return names.map((name) => {
     if (name.startsWith('+')) return none(`Any service of the group ${name.slice(1)}`);
     const s = find(name);
-    return s ? el('button', { className: 'link', textContent: s.name, onclick: () => jump(s) }) : none(`${name} (driver, or not installed)`);
+    return s ? el('button', { className: 'link', textContent: s.name, onclick: () => { const now = find(name); if (now) jump(now); else notify('This service was removed.'); } }) : none(`${name} (driver, or not installed)`);
   });
 }
 /** Chooses a service that may be hidden by the search or a filter. */
@@ -148,7 +148,9 @@ function choose(s, reveal) {
   if (reveal) s.row.scrollIntoView({ block: 'nearest' });
   drawDetails(true);
 }
-function recoverySteps({ actions = [], reset = 0 } = {}) {
+function recoverySteps(recovery) {
+  if (!recovery) return [['Steps', 'Could not be read']];
+  const { actions, reset } = recovery;
   const step = (i) => {
     const [what, delay] = actions[Math.min(i, actions.length - 1)] ?? ['Do nothing', 0];
     return what === 'Do nothing' ? what : delay ? `${what} after ${wait(delay)}` : what;
@@ -161,7 +163,7 @@ function drawDetails(top) {
   if (!s || gone) { box.replaceChildren(el('div', { className: 'blank' }, el('p', { textContent: gone ? 'This service was removed.' : 'Choose a service to see its details.' }))); return; }
   // Redrawing would drop the focus and any selected text. Leave the panel alone if nothing in it changed.
   const stops = Model.dependents(all, s.id).filter((id) => Model.live(find(id)));
-  const key = JSON.stringify([s.id, s.name, s.state, s.pid, s.start, s.delayed, s.path, s.account, s.needs, s.problem, s.about, s.file, s.maker, s.triggers, s.recovery, stops, detailed]);
+  const key = JSON.stringify([s.id, s.name, s.state, s.pid, s.start, s.delayed, s.path, s.account, s.needs, s.problem, s.about, s.file, s.maker, s.triggers, s.recovery, stops, s.needs.map((n) => Boolean(find(n))), detailed]);
   if (!top && box.key === key) return;
   box.key = key;
   const section = (title, ...content) => [el('h2', { textContent: title }), ...content];
@@ -169,11 +171,11 @@ function drawDetails(top) {
   box.replaceChildren(
     el('h1', { textContent: s.name }), el('p', { className: 'id', textContent: s.id }),
     el('span', { className: stateClass(s), textContent: s.state }),
-    el('p', { className: 'story', textContent: s.about || (detailed ? 'No description.' : '') }),
+    el('p', { className: 'story', textContent: s.about || (!detailed ? '' : s.about === '' ? 'No description.' : 'The description could not be read.') }),
     ...(s.problem ? [el('p', { className: 'story', textContent: `Windows could not describe this service: ${s.problem}` })] : []),
     ...section('General', facts([['Startup', Model.startText(s)], ['PID', s.pid], ['Made by', detailed ? s.maker ?? 'Not stated' : ''], ['Command', s.path], ['File', s.file && !s.path.replaceAll('"', '').toLowerCase().startsWith(s.file.toLowerCase()) ? s.file : '']])),
     ...section('Log on', facts([['Account', s.account || 'Not stated']])),
-    ...section('If it fails', ...(detailed ? [facts(recoverySteps(s.recovery ?? undefined))] : [])),
+    ...section('If it fails', ...(detailed ? [facts(recoverySteps(s.recovery))] : [])),
     ...section('Stopping it also stops', ...(stops.length ? links(stops) : [none('Nothing that is running.')])),
     ...section('Needs', ...(s.needs.length ? links(s.needs) : [none('No other service.')])),
   );
@@ -321,10 +323,8 @@ async function timeSearch() {
 // ---- Start ----
 {
   const list = JSON.parse($('list').textContent);
-  if (list.error) $('shown').textContent = `Windows did not return the services. ${list.error}`;
-  else {
-    for (const s of list) addService(s);
-    redraw();
-    drawn().then(() => { tell('mark', { name: 'list on screen' }); tell('ready'); });
-  }
+  if (list.error) failure = `Windows did not return the services. ${list.error}`;
+  else for (const s of list) addService(s);
+  redraw();
+  drawn().then(() => { tell('mark', { name: 'list on screen' }); tell('ready'); });
 }

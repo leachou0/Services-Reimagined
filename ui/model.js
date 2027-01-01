@@ -2,7 +2,8 @@
 /** Searching, sorting and grouping services. Knows nothing about the page, so it can be tested alone. */
 const Model = (() => {
   // Ignores case and accents. All four Turkish i letters count as one. One output letter per input letter, so matches can be marked.
-  const fold = (text) => Array.from(text ?? '', (c) => (c === 'ı' ? 'i' : c.normalize('NFD')[0].toLowerCase()[0] ?? c)).join('');
+  const base = (c) => { const parts = c.normalize('NFD'); return /^\p{M}+$/u.test(parts.slice(1)) ? parts[0] : c; }; // only accents go: Korean syllables also come apart, but into letters
+  const fold = (text) => Array.from(text ?? '', (c) => (c === 'ı' ? 'i' : base(c).toLowerCase()[0] ?? c)).join('');
   const collator = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
   const live = (s) => s.state !== 'Stopped';
   const startText = (s) => (s.start ? s.start + (s.delayed ? ' (delayed)' : s.triggers && s.start !== 'Disabled' ? ' (trigger)' : '') : 'Unavailable');

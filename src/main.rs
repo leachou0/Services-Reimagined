@@ -7,12 +7,12 @@ mod shell;
 mod watch;
 
 use measure::mark;
-use reader::{Detail, Service, State};
+use reader::{Detail, Service};
 use serde_json::{Value, json};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard, atomic::{AtomicBool, Ordering}};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, atomic::{AtomicBool, Ordering}, mpsc::{Receiver, RecvTimeoutError, channel}};
 use std::time::{Duration, Instant};
 use tao::{
     dpi::{LogicalPosition, LogicalSize},
@@ -21,6 +21,7 @@ use tao::{
     platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
     window::{ResizeDirection, Window, WindowBuilder},
 };
+use watch::Keeper;
 use windows::Win32::Foundation::{COLORREF, HWND};
 use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
@@ -45,8 +46,6 @@ type Proxy = EventLoopProxy<Ask>;
 /// Calls a function of the page with one JSON value.
 fn run_in_page(to: &Proxy, function: &str, value: &Value) { let _ = to.send_event(Ask::Run(format!("{function}({value})"))); }
 fn notify(to: &Proxy, text: &str) { run_in_page(to, "notify", &json!(text)); }
-fn services_json(list: &[Service]) -> Value { list.iter().map(Service::to_json).collect() }
-fn details_json(details: &HashMap<String, Detail>) -> Value { Value::Object(details.iter().map(|(id, d)| (id.clone(), d.to_json())).collect()) }
 
 fn data_folder() -> PathBuf { std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from).join(APP_FOLDER) }
 
@@ -71,41 +70,29 @@ fn resize(window: &Window, edge: &str) {
     let _ = window.drag_resize_window(edge);
 }
 
-/// The page is up. Sends the details, then keeps it current.
-fn page_ready(to: Proxy, resting: Arc<AtomicBool>) {
+/// The page is up. Sends the details, then keeps it current. `jobs` asks for a reload, true for a full one.
+/// This is the only thread that changes what the page shows, so nothing arrives out of order.
+fn page_ready(to: Proxy, resting: Arc<AtomicBool>, jobs: Receiver<bool>) {
     std::thread::spawn(move || {
-        let Ok(list) = FIRST.as_ref() else { return };
-        *now() = (list.clone(), REST.clone());
-        run_in_page(&to, "onDetails", &details_json(&REST));
-        let first = list.iter().map(|s| State { id: s.id.clone(), state: s.state.clone(), pid: s.pid }).collect();
-        watch::start(first, resting, move |change| {
-            {
-                let mut now = now();
-                now.0.retain(|s| !change.removed.contains(&s.id));
-                for c in &change.changed { if let Some(s) = now.0.iter_mut().find(|s| s.id == c.id) { s.state = c.state.clone(); s.pid = c.pid; } }
-            }
-            run_in_page(&to, "onChange", &change.to_json());
-            if change.added.is_empty() { return; }
-            let Ok(all) = reader::list() else { return };
-            let added: Vec<Service> = all.into_iter().filter(|s| change.added.contains(&s.id)).collect();
-            let details = reader::details(&added);
-            run_in_page(&to, "onAdded", &json!({ "services": services_json(&added), "details": details_json(&details) }));
-            let mut now = now();
-            now.0.retain(|s| !change.added.contains(&s.id));
-            now.0.extend(added);
-            now.1.extend(details);
-        });
-    });
-}
-/// Reads everything again. `fully` includes the details, which take longer.
-fn reload(to: Proxy, fully: bool) {
-    std::thread::spawn(move || {
-        let list = match reader::list() { Ok(l) => l, Err(e) => return notify(&to, &format!("Windows did not return the services. {e}")) };
-        let details = if fully { reader::details(&list) } else { HashMap::new() };
-        run_in_page(&to, "onReload", &json!({ "services": services_json(&list), "details": details_json(&details), "fully": fully }));
-        let mut now = now();
-        now.0 = list;
-        now.1.extend(details);
+        // If the first read failed this starts empty, and the first look that works brings every service.
+        let mut keeper = Keeper::new(watch::Windows, FIRST.clone().unwrap_or_default(), REST.clone());
+        let publish = |keeper: &Keeper<watch::Windows>| *now() = (keeper.services.clone(), keeper.details.clone());
+        publish(&keeper);
+        run_in_page(&to, "onDetails", &watch::details_json(&keeper.details));
+        loop {
+            let messages = match jobs.recv_timeout(Duration::from_secs(1)) {
+                Ok(first) => match keeper.reload(jobs.try_iter().fold(first, |all, one| all | one)) {
+                    Ok(message) => vec![message],
+                    Err(e) => { notify(&to, &format!("Windows did not return the services. {e}")); continue }
+                },
+                Err(RecvTimeoutError::Timeout) if resting.load(Ordering::Relaxed) => continue,
+                Err(RecvTimeoutError::Timeout) => keeper.tick(),
+                Err(RecvTimeoutError::Disconnected) => return,
+            };
+            if messages.is_empty() { continue; }
+            publish(&keeper);
+            for (function, value) in messages { run_in_page(&to, function, &value); }
+        }
     });
 }
 fn copy(to: &Proxy, owner: isize, message: &Value) {
@@ -187,7 +174,8 @@ fn run(measure: Option<String>) -> Result<(), String> {
 
     let owner = window.hwnd() as isize;
     let resting = Arc::new(AtomicBool::new(false));
-    let (mut ready, mut looked) = (false, Instant::now());
+    let (reload, jobs) = channel::<bool>();
+    let (mut waiting, mut looked) = (Some(jobs), Instant::now());
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
@@ -197,7 +185,7 @@ fn run(measure: Option<String>) -> Result<(), String> {
                 let _ = webview.evaluate_script(&format!("document.documentElement.classList.toggle('maximized', {})", window.is_maximized()));
             }
             // Settings may have been changed in another program meanwhile.
-            Event::WindowEvent { event: WindowEvent::Focused(true), .. } if ready && looked.elapsed() > Duration::from_secs(5) => { looked = Instant::now(); reload(to.clone(), false); }
+            Event::WindowEvent { event: WindowEvent::Focused(true), .. } if waiting.is_none() && looked.elapsed() > Duration::from_secs(5) => { looked = Instant::now(); let _ = reload.send(false); }
             Event::UserEvent(Ask::Run(script)) => { let _ = webview.evaluate_script(&script); }
             Event::UserEvent(Ask::Page(message)) => {
                 let message: Value = serde_json::from_str(&message).unwrap_or_default();
@@ -206,8 +194,8 @@ fn run(measure: Option<String>) -> Result<(), String> {
                     "minimize" => window.set_minimized(true),
                     "maximize" => window.set_maximized(!window.is_maximized()),
                     "resize" => resize(&window, message["edge"].as_str().unwrap_or("")),
-                    "ready" if !ready => { ready = true; looked = Instant::now(); page_ready(to.clone(), resting.clone()); }
-                    "reload" => reload(to.clone(), true),
+                    "ready" => if let Some(jobs) = waiting.take() { looked = Instant::now(); page_ready(to.clone(), resting.clone(), jobs); },
+                    "reload" => { let _ = reload.send(true); }
                     "copy" => copy(&to, owner, &message),
                     "folder" => open_folder(to.clone(), message["id"].as_str().unwrap_or("")),
                     "export" => export(to.clone(), owner, &message),
