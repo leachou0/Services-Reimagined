@@ -19,7 +19,7 @@ A fast Windows services manager with search. Built with Rust and WebView2.
 - **Live:** changes appear within about a second. F5 reads everything again.
 - **Right-click:** copy the name or path, or open the file's folder.
 - **Export** the list as CSV or text.
-- **Open with `svc`:** a switch in Settings, under Keyboard, makes `svc` and `service.msc` open the app from the Run box (Win+R). `services.msc` still opens the app that comes with Windows. Turn the switch off before you delete the app, and on again if you move it.
+- **Open with `svc`:** a switch in Settings, under Run Command, makes `svc` and `service.msc` open the app from the Run box (Win+R). `services.msc` still opens the app that comes with Windows. Turn the switch off before you delete the app, and on again if you move it.
 - **Light and dark themes** with six accent colors, or one of your own.
 
 "Not from Microsoft" goes by the digital signature of each file, not by the company name written in it, which anybody can fake. Drivers that Microsoft signs for other companies count as not from Microsoft. So do files whose signature cannot be checked: a few services run inside `svchost.exe`, and Windows does not say from which file. Others start through a program that only runs another file, such as `cmd.exe` or `rundll32.exe`. The app knows the usual ones, not every one there is. The check uses no network, so it does not notice a certificate that was withdrawn. If a service gets another DLL while the app is open, press F5 to check the new one.

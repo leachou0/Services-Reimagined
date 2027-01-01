@@ -98,9 +98,10 @@ legend { padding: 0; margin-bottom: 8px; font-weight: 600; }
 #accents .custom i::before { content: ""; position: absolute; inset: 0; border-radius: 50%; background: conic-gradient(#f0605d, #e5a93d, #6cc777, #3fc1d9, #6f86f5, #d688bd, #f0605d); mask: radial-gradient(circle, transparent 11px, #000 11.5px); }
 #accents input[type=color] { position: absolute; top: 0; left: 18px; width: 32px; height: 32px; padding: 0; border: 0; opacity: 0; cursor: pointer; }
 #accents .custom:has([type=color]:focus-visible) i { outline: 2px solid var(--text); outline-offset: 5px; }
-.keys { gap: 0; padding-block: 4px; margin: 0; }
+.keys { gap: 0; padding-block: 4px; margin-top: 20px; }
 .keys div { display: flex; align-items: center; justify-content: space-between; min-height: 40px; border-top: 1px solid var(--hair); }
 .keys div:first-child { border-top: 0; }
+#page-run .box { margin-top: 20px; }
 .switch { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
 .switch span { order: -1; }
 .switch input { flex: none; appearance: none; width: 36px; height: 20px; margin: 0; padding: 2px; border-radius: 10px; background: rgb(var(--ink) / .22); cursor: inherit; transition: background .15s; }

@@ -17,7 +17,7 @@ const ICONS = {
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 3v1.5m0 15V21m9-9h-1.5m-15 0H3m15.4-6.4-1.1 1.1M6.7 17.3l-1.1 1.1m12.8 0-1.1-1.1M6.7 6.7 5.6 5.6"/>', keyboard: '<rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h.01m3.65 0h.01m3.65 0h.01m3.65 0h.01M8 14h8"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-8.2v.1"/>', apps: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/>',
   cards: '<rect x="8" y="3" width="12" height="15" rx="2"/><path d="m5 7-1.3.4a2 2 0 0 0-1.3 2.5l3 9.3a2 2 0 0 0 2.5 1.3L14 18.6"/>',
-  down: '<path d="m6 9 6 6 6-6"/>', back: '<path d="M19 12H5m6-6-6 6 6 6"/>', camera: '<path d="M4 8.500h3.500L9 6h6l1.500 2.500H20v10H4z"/><circle cx="12" cy="13" r="3"/>', settings: '<circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/><path d="M10.5 7H20M4 7h1.5M4 17h9.5m5 0H20"/>',
+  command: '<path d="m7 9 3 3-3 3m6 0h4"/><rect x="3" y="4" width="18" height="16" rx="3"/>', down: '<path d="m6 9 6 6 6-6"/>', back: '<path d="M19 12H5m6-6-6 6 6 6"/>', camera: '<path d="M4 8.500h3.500L9 6h6l1.500 2.500H20v10H4z"/><circle cx="12" cy="13" r="3"/>', settings: '<circle cx="8" cy="7" r="2.5"/><circle cx="16" cy="17" r="2.5"/><path d="M10.5 7H20M4 7h1.5M4 17h9.5m5 0H20"/>',
 };
 const paint = (svg, name) => { svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('aria-hidden', 'true'); svg.innerHTML = ICONS[name]; return svg; };
 const icon = (name) => paint(document.createElementNS('http://www.w3.org/2000/svg', 'svg'), name);
@@ -883,7 +883,7 @@ function onCommands({ on, taken, problem }) {
 }
 $('run-commands').onchange = (e) => { e.target.disabled = true; tell('set_commands', { on: e.target.checked }); };
 for (const button of settings.querySelectorAll('[data-page]')) button.onclick = () => {
-  if (button.dataset.page === 'keyboard') tell('commands');
+  if (button.dataset.page === 'run') tell('commands');
   for (const b of settings.querySelectorAll('[data-page]')) {
     b.setAttribute('aria-current', String(b === button));
     $(`page-${b.dataset.page}`).hidden = b !== button;

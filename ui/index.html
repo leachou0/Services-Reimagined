@@ -70,6 +70,7 @@
   <nav aria-label="Settings">
     <div class="folder"><button data-page="appearance" autofocus aria-current="true"><svg data-icon="sun"></svg><b>Appearance</b></button></div>
     <div class="folder"><button data-page="keyboard" aria-current="false"><svg data-icon="keyboard"></svg><b>Keyboard</b></button></div>
+    <div class="folder"><button data-page="run" aria-current="false"><svg data-icon="command"></svg><b>Run Command</b></button></div>
     <div class="folder"><button data-page="apps" aria-current="false"><svg data-icon="apps"></svg><b>Other apps</b></button></div>
     <div class="folder last"><button data-page="about" aria-current="false"><svg data-icon="info"></svg><b>About</b></button></div>
   </nav>
@@ -79,13 +80,8 @@
     <fieldset><legend>Accent color</legend><div class="box" id="accents"></div></fieldset>
   </section>
   <section class="page" id="page-keyboard" hidden>
-    <h1>Keyboard</h1><p>Commands and shortcuts.</p>
-    <fieldset><legend>Open from anywhere</legend><div class="box">
-      <label class="switch"><input id="run-commands" type="checkbox" role="switch" aria-describedby="run-about run-why" disabled><span>Open this app with svc or service.msc</span></label>
-      <p id="run-about">Press <kbd>Win</kbd><kbd>R</kbd>, type one of them and press Enter. services.msc still opens the app that comes with Windows.</p>
-      <p id="run-why" class="why" role="status"></p>
-    </div></fieldset>
-    <fieldset><legend>In the main window</legend><dl class="box keys">
+    <h1>Keyboard</h1><p>These work in the main window.</p>
+    <dl class="box keys">
       <div><dt>Search</dt><dd><kbd>Ctrl</kbd><kbd>F</kbd></dd></div>
       <div><dt>Clear the search</dt><dd><kbd>Esc</kbd></dd></div>
       <div><dt>Move through the list</dt><dd><kbd>↑</kbd><kbd>↓</kbd></dd></div>
@@ -95,7 +91,15 @@
       <div><dt>Menu of the chosen service</dt><dd><kbd>Shift</kbd><kbd>F10</kbd></dd></div>
       <div><dt>Read everything again</dt><dd><kbd>F5</kbd></dd></div>
       <div><dt>Open settings</dt><dd><kbd>Ctrl</kbd><kbd>,</kbd></dd></div>
-    </dl></fieldset>
+    </dl>
+  </section>
+  <section class="page" id="page-run" hidden>
+    <h1>Run Command</h1><p>Open this app from anywhere in Windows.</p>
+    <div class="box">
+      <label class="switch"><input id="run-commands" type="checkbox" role="switch" aria-describedby="run-about run-why" disabled><span>Open this app with svc or service.msc</span></label>
+      <p id="run-about">Press <kbd>Win</kbd><kbd>R</kbd>, type one of them and press Enter. services.msc still opens the app that comes with Windows.</p>
+      <p id="run-why" class="why" role="status"></p>
+    </div>
   </section>
   <section class="page" id="page-apps" hidden>
     <h1>Other apps</h1><p>More from Mei. Free and open source.</p>
