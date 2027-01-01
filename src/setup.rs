@@ -1,6 +1,7 @@
 //! The small window that installs or removes the app. It has no admin rights. install.rs does the work in a second process that has them.
 use crate::client::{NoStart, elevate};
 use crate::install::{self, Mode};
+use crate::update;
 use crate::{APP_NAME, Ask, HOME, color_edge, data_folder, icon, measure, page, reply, round_corners, run_in_page};
 use serde_json::{Value, json};
 use std::borrow::Cow;
@@ -15,11 +16,16 @@ use tao::{
 use windows::Win32::UI::Shell::IsUserAnAdmin;
 use wry::{NewWindowResponse, WebContext, WebViewBuilder, http::Response};
 
+/// What the number means that the part with admin rights ended with.
+fn told(code: Option<u32>) -> Value {
+    // Another window was faster, so the new version is already there.
+    let latest = install::trouble(update::Trouble::Latest).0;
+    match code { Some(0) => json!({ "done": true }), Some(c) if c == latest => json!({ "done": true }), code => json!({ "problem": install::explain(code.unwrap_or(0)) }) }
+}
 /// Asks for admin rights, waits for the work to end, and says what became of it.
 pub fn carry_out(what: &str, owner: isize) -> Value {
     match elevate(owner, &format!("{what} {}", std::process::id())).map(|p| p.ended()) {
-        Ok(Some(0)) => json!({ "done": true }),
-        Ok(code) => json!({ "problem": install::explain(code.unwrap_or(0)) }),
+        Ok(code) => told(code),
         Err(NoStart::Declined) => json!({ "declined": true }),
         Err(NoStart::Failed(why)) => json!({ "problem": format!("The part that needs permission could not start. {why}") }),
     }
@@ -107,4 +113,16 @@ pub fn run(mode: Mode) -> Result<(), String> {
             _ => {}
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn an_update_that_another_window_already_made_counts_as_done() {
+        assert_eq!(told(Some(install::trouble(update::Trouble::Latest).0)), json!({ "done": true }));
+        assert_eq!(told(Some(0)), json!({ "done": true }));
+        assert!(told(Some(install::trouble(update::Trouble::Offline).0))["problem"].as_str().unwrap().contains("internet"));
+        assert!(told(None)["problem"].is_string());
+    }
 }

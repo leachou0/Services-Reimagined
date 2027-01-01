@@ -160,6 +160,7 @@ pub fn explain(code: u64, name: &str, starting: bool) -> String {
         1068 => format!("A service that {name} needs could not start."),
         1069 => format!("{name} could not sign in with its account. The password may have changed."),
         1072 => format!("{name} is about to be deleted. Close other programs that show services, or restart Windows."),
+        1079 if starting => format!("{name} shares its process with other services, and they all must use the same account."),
         1079 => format!("{name} shares its process with other services, and they all must use the same account. Nothing was changed."),
         1311 => "The company network that knows this account cannot be reached, so the password could not be checked. Nothing was changed.".into(),
         1326 => "The account name or password is wrong. Nothing was changed.".into(),
@@ -177,6 +178,11 @@ pub fn explain(code: u64, name: &str, starting: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_start_never_says_that_nothing_was_changed() {
+        assert!(!explain(1079, "X", true).contains("Nothing was changed") && explain(1079, "X", true).contains("same account"));
+        assert!(explain(1079, "X", false).contains("Nothing was changed"));
+    }
     #[test]
     fn account_problems_are_told_apart() {
         let all = [1057, 1079, 1311, 1326, 1327, 1330, 1331, 1385, 1907, 1909, crate::control::PER_USER as u64, crate::control::NOT_FOUND_ELSEWHERE as u64, crate::control::UNCHECKED as u64 | 53];
