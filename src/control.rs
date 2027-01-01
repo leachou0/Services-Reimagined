@@ -92,8 +92,8 @@ impl Control for Windows {
     }
     fn start(&self, id: &str, args: &[String]) -> Result<(), u32> {
         let service = open(id, SERVICE_START)?;
-        // The first argument is the service's name, as Windows' own tools send it.
-        let texts: Vec<HSTRING> = if args.is_empty() { Vec::new() } else { std::iter::once(id).chain(args.iter().map(String::as_str)).map(HSTRING::from).collect() };
+        // Windows puts the service's name in front by itself. Sent from here too, it would shift every parameter by one.
+        let texts: Vec<HSTRING> = args.iter().map(HSTRING::from).collect();
         let pointers: Vec<PCWSTR> = texts.iter().map(|t| PCWSTR(t.as_ptr())).collect();
         unsafe { StartServiceW(service.0, (!pointers.is_empty()).then_some(&pointers[..])) }.map_err(number)
     }
@@ -252,6 +252,11 @@ mod real {
     #[test]
     #[ignore = "needs tools\\dummy.ps1"]
     fn a_service_that_does_not_reply_is_still_restarted() {
+        // First make sure that it really gives no reply, so that the rest tests what it says.
+        assert_eq!(go("SvcAppTestSlow", args(&["block"])), DONE);
+        assert_eq!(only().stop("SvcAppTestSlow"), Err(NO_REPLY));
+        for _ in 0..100 { if state("SvcAppTestSlow") != "Stopped" { only().rest(250); } }
+        assert_eq!(state("SvcAppTestSlow"), "Stopped");
         assert_eq!(go("SvcAppTestSlow", args(&["block"])), DONE);
         assert_eq!(go("SvcAppTestSlow", Act::Restart { also: vec![] }), DONE);
         assert_eq!(state("SvcAppTestSlow"), "Running");

@@ -54,10 +54,12 @@ function Install-Ours {
     $null = New-Item -ItemType Directory -Force $folder
     Copy-Item $Built $exe -Force
     foreach ($n in $names) {
-        $made = Invoke-CimMethod Win32_Service -MethodName Create -Arguments @{
+        # An empty list of dependencies makes the call itself fail, so it is only added when needed.
+        $needs = if ($n -eq 'SvcAppTestUser') { @{ ServiceDependencies = [string[]]@('SvcAppTest') } } else { @{} }
+        $made = Invoke-CimMethod Win32_Service -MethodName Create -Arguments ($needs + @{
             Name = $n; DisplayName = "Services app test: $n"; PathName = "`"$exe`""; ServiceType = [byte]16; ErrorControl = [byte]1; StartMode = 'Manual'
-            DesktopInteract = $false; StartName = 'NT AUTHORITY\LocalService'; StartPassword = ''; ServiceDependencies = [string[]]@(if ($n -eq 'SvcAppTestUser') { 'SvcAppTest' })
-        }
+            DesktopInteract = $false; StartName = 'NT AUTHORITY\LocalService'; StartPassword = ''
+        })
         if ($made.ReturnValue) { throw "$n could not be made: error $($made.ReturnValue)" }
     }
 }
