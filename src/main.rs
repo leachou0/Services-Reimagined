@@ -2,9 +2,11 @@
 mod control;
 mod export;
 mod guard;
+mod helper;
 mod jobs;
 mod measure;
 mod page;
+mod pipe;
 mod reader;
 mod shell;
 mod watch;
@@ -226,8 +228,10 @@ fn run(measure: Option<String>) -> Result<(), String> {
     })
 }
 fn main() {
-    mark("program started");
     let args: Vec<String> = std::env::args().collect();
+    // First of all, so that nothing else ever runs with admin rights.
+    if args.get(1).is_some_and(|a| a == "--helper") { return if let [_, _, name, window] = &args[..] { helper::main(name, window) }; }
+    mark("program started");
     if args.iter().any(|a| a == "--dump") { return measure::dump(); }
     let measure = args.iter().position(|a| a == "--measure").and_then(|i| args.get(i + 1)).cloned();
     if let Err(e) = run(measure) {
