@@ -132,9 +132,12 @@ pub fn split_args(text: &str) -> Vec<String> {
     out
 }
 /// Windows' error number in plain words. `name` is the service's name as shown.
-pub fn explain(code: u64, name: &str) -> String {
+/// `starting`: the action was, or included, a start.
+pub fn explain(code: u64, name: &str, starting: bool) -> String {
     if code & crate::control::OWN_NUMBER != 0 { return format!("{name} ended with its own error number {}.", code as u32); }
+    if code == crate::control::DRIVER_NEEDS_IT as u64 { return format!("A running driver needs {name}, so this app does not stop it. Nothing was stopped."); }
     match code {
+        5 if starting => format!("Windows denied access to {name}. Its account may not be allowed to use its files, or Windows protects it."),
         5 => format!("Windows does not allow this for {name}, even for an admin. Some services are protected."),
         1051 => format!("Other running services need {name}. Try again."),
         1052 => format!("{name} does not accept this."),
@@ -213,11 +216,13 @@ mod tests {
     #[test]
     fn errors_are_explained_in_plain_words() {
         for code in [5, 1051, 1052, 1053, 1056, 1058, 1060, 1061, 1062, 1067, 1068, 1069, 1072] {
-            let text = explain(code, "Print Spooler");
+            let text = explain(code, "Print Spooler", false);
             assert!(text.contains("Print Spooler") && !text.contains(&code.to_string()), "{text}");
         }
-        let other = explain(1079, "X");
+        let other = explain(1079, "X", false);
         assert!(other.contains("1079") && other.len() > 25, "{other}");
-        assert_eq!(explain(7 | crate::control::OWN_NUMBER, "X"), "X ended with its own error number 7.");
+        assert_eq!(explain(7 | crate::control::OWN_NUMBER, "X", true), "X ended with its own error number 7.");
+        assert!(explain(5, "X", true).contains("account") && !explain(5, "X", false).contains("account"), "a start can fail because of the account");
+        assert!(explain(crate::control::DRIVER_NEEDS_IT as u64, "X", false).contains("driver"));
     }
 }

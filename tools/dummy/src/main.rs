@@ -10,6 +10,8 @@ use windows::core::{PWSTR, w};
 
 static HANDLE: AtomicIsize = AtomicIsize::new(0);
 static STATE: AtomicU32 = AtomicU32::new(0);
+/// Started with the parameter "block": does not return from the stop order for 40 seconds.
+static BLOCK: AtomicU32 = AtomicU32::new(0);
 static STOP: OnceLock<Mutex<Sender<()>>> = OnceLock::new();
 
 fn say(state: SERVICE_STATUS_CURRENT_STATE, wait: Duration, exit: u32, own: u32) {
@@ -27,7 +29,9 @@ fn say(state: SERVICE_STATUS_CURRENT_STATE, wait: Duration, exit: u32, own: u32)
 }
 unsafe extern "system" fn control(code: u32, _: u32, _: *mut core::ffi::c_void, _: *mut core::ffi::c_void) -> u32 {
     match code {
-        SERVICE_CONTROL_STOP => { if let Some(stop) = STOP.get() && let Ok(stop) = stop.lock() { let _ = stop.send(()); } }
+        SERVICE_CONTROL_STOP => {
+            if BLOCK.load(SeqCst) == 1 { std::thread::sleep(Duration::from_secs(40)); }
+            if let Some(stop) = STOP.get() && let Ok(stop) = stop.lock() { let _ = stop.send(()); } }
         SERVICE_CONTROL_PAUSE => say(SERVICE_PAUSED, Duration::ZERO, 0, 0),
         SERVICE_CONTROL_CONTINUE => say(SERVICE_RUNNING, Duration::ZERO, 0, 0),
         SERVICE_CONTROL_INTERROGATE => {}
@@ -46,6 +50,8 @@ unsafe extern "system" fn service(count: u32, args: *mut PWSTR) {
         say(SERVICE_START_PENDING, Duration::from_secs(5), 0, 0);
         std::thread::sleep(Duration::from_secs(3));
     }
+    let block = args.get(1).is_some_and(|a| a == "block");
+    BLOCK.store(block as u32, SeqCst);
     say(SERVICE_RUNNING, Duration::ZERO, 0, 0);
     if name.eq_ignore_ascii_case("SvcAppTestEnds") {
         // 7: one of Windows' numbers. own: a number of its own, which Windows marks with 1066.
@@ -53,7 +59,7 @@ unsafe extern "system" fn service(count: u32, args: *mut PWSTR) {
         return say(SERVICE_STOPPED, Duration::ZERO, exit, own);
     }
     let _ = stop.recv();
-    if name.eq_ignore_ascii_case("SvcAppTestSlow") {
+    if name.eq_ignore_ascii_case("SvcAppTestSlow") && !block {
         say(SERVICE_STOP_PENDING, Duration::from_secs(45), 0, 0);
         std::thread::sleep(Duration::from_secs(40));
     }

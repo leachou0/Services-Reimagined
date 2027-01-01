@@ -129,6 +129,30 @@ await js('$("ask-no").click()');
 await pick('Off'); await js('$("act-start").click()');
 check('a reason instead of an action', [await note(), await sent()], ['Disabled. Change the startup type first.', []]);
 
+// ---- Several at once ----
+await fresh(); await sent();
+const late = (id, users) => call('onAnswer', { id, do: 'stop', answer: { kind: 'also', users } });
+await pick('User'); await js('$("act-stop").click()'); // User needs Base, and nothing but that
+if (await asked()) await js('$("ask-yes").click()');
+await sent();
+await pick('Base'); await js('$("act-stop").click()');
+await late('User', ['Far']);
+check('a late answer does not replace the open question', (await asked())?.[0], 'Stop Base?');
+await js('$("ask-no").click()'); await sleep(50);
+check('its own question follows, with the focus on Cancel', [(await asked())?.[0], await js('document.activeElement.id')], ['Stop User?', 'ask-no']);
+await call('onAnswer', { id: 'Nerve', do: 'restart', answer: { kind: 'failed', text: 'No.', stopped: ['Nerve'] } });
+await call('onChange', { changed: [], removed: ['User', 'Nerve'] }); await sleep(50);
+check('a list of stopped services is kept, even if one is removed', (await asked())?.slice(0, 2), ['Some services are still stopped', ['Nerve']]);
+await js('$("ask-yes").click()'); await sleep(50);
+check('then nothing is left', [await asked(), await sent()], [null, []]);
+await fresh(); await sent(); await pick('Base'); await js('$("act-stop").focus()');
+for (const autoRepeat of [false, true, true]) { await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r', autoRepeat }); await sleep(30); }
+await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+check('holding Enter does not answer the question', [Boolean(await asked()), await sent()], [true, []]);
+await press('Enter');
+check('pressing it again does', (await sent()).length, 1);
+await fresh(); await sent();
+
 // ---- Start with parameters ----
 await pick('Idle'); await js('openActions()'); await js('[...$("menu").children].find((b) => b.textContent.startsWith("Start with")).click()');
 await js('$("words").value = "-a \\"b c\\""'); await js('$("words").focus()'); await press('Enter');

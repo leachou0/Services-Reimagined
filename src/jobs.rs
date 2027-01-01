@@ -106,7 +106,7 @@ impl<C: Control> Job<'_, C> {
         match self.c.status(id)?.state {
             "Stopped" => return Ok(()),
             "Stopping" => {}
-            _ => match self.c.stop(id) { Ok(()) | Err(control::NOT_RUNNING) => {} Err(e) => return Err(e.into()) },
+            _ => match self.c.stop(id) { Ok(()) | Err(control::NOT_RUNNING | control::NO_REPLY) => {} Err(e) => return Err(e.into()) },
         }
         self.wait(id, |s| (s.state == "Stopped").then_some(Ok(())))
     }
@@ -152,7 +152,8 @@ impl<C: Control> Job<'_, C> {
         match &command.act {
             Act::Start { args } => Ok(Answer::Done { old: None, exit: self.start(id, args).map_err(here)? }),
             Act::Pause | Act::Resume => {
-                let wanted = if matches!(command.act, Act::Pause) { self.c.pause(id).map(|()| "Paused") } else { self.c.resume(id).map(|()| "Running") }.map_err(fail)?;
+                let (wanted, sent) = if matches!(command.act, Act::Pause) { ("Paused", self.c.pause(id)) } else { ("Running", self.c.resume(id)) };
+                if let Err(code) = sent && code != control::NO_REPLY { return Err(fail(code)); }
                 self.wait(id, |s| if s.state == wanted { Some(Ok(())) } else if s.state == "Stopped" { Some(Err(Trouble::Code(control::NOT_RUNNING as u64))) } else { None }).map_err(here)?;
                 Ok(done)
             }
@@ -267,6 +268,14 @@ mod tests {
         let answer = run(&c, &act("a", Act::Stop { also: vec![] }), &|| { said.set(said.get() + 1); at.set(c.elapsed()); });
         assert_eq!((answer, said.get()), (done(), 1));
         assert!((30_000..31_000).contains(&at.get()));
+    }
+    #[test]
+    fn no_reply_in_time_is_not_a_failure() {
+        let c = three().with("a", |o| { o.stop_error = 1053; o.stop_ms = 40_000; });
+        assert_eq!(go(&c, act("a", Act::Restart { also: names(&["b", "c"]) })), done());
+        assert_eq!(c.calls(), "stop c, stop b, stop a, start a, start b, start c");
+        let c = Fake::new(&["a"]).with("a", |o| o.pause_error = 1053);
+        assert_eq!((go(&c, act("a", Act::Pause)), go(&c, act("a", Act::Resume))), (done(), done()));
     }
     #[test]
     fn it_gives_up_after_5_minutes() {

@@ -10,8 +10,12 @@ pub const ALREADY_RUNNING: u32 = 1056;
 pub const DISABLED: u32 = 1058;
 pub const DOES_NOT_EXIST: u32 = 1060;
 pub const NOT_RUNNING: u32 = 1062;
+/// The service got the order but did not reply within 30 seconds. It may still do it.
+pub const NO_REPLY: u32 = 1053;
 /// Added to an exit number that the service made up itself, so it is not mistaken for one of Windows' own.
 pub const OWN_NUMBER: u64 = 1 << 32;
+/// Our own, outside the numbers Windows uses: a running driver needs the service.
+pub const DRIVER_NEEDS_IT: u32 = 0x2000_0001;
 
 #[derive(Clone, Debug)]
 pub struct Status { pub state: &'static str, pub exit: u64 }
@@ -63,6 +67,9 @@ fn set_type(service: &Handle, start: Start) -> Result<(), u32> {
     let none = PCWSTR::null();
     unsafe { ChangeServiceConfigW(service.0, ENUM_SERVICE_TYPE(SERVICE_NO_CHANGE), kind, SERVICE_ERROR(SERVICE_NO_CHANGE), none, none, None, none, none, none, none) }.map_err(number)
 }
+fn user_names(rows: impl Iterator<Item = (ENUM_SERVICE_TYPE, String)>) -> Result<Vec<String>, u32> {
+    rows.map(|(kind, name)| if kind.0 & SERVICE_WIN32.0 == 0 { Err(DRIVER_NEEDS_IT) } else { Ok(name) }).collect()
+}
 impl Control for Windows {
     fn status(&self, id: &str) -> Result<Status, u32> {
         let s = status_of(&open(id, SERVICE_QUERY_STATUS)?)?;
@@ -81,7 +88,7 @@ impl Control for Windows {
         let (mut needed, mut count) = (0, 0);
         unsafe { EnumDependentServicesW(service.0, SERVICE_ACTIVE, Some(buffer.as_mut_ptr().cast()), (buffer.len() * 8) as u32, &mut needed, &mut count) }.map_err(number)?;
         let rows = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<ENUM_SERVICE_STATUSW>(), count as usize) };
-        Ok(rows.iter().map(|r| String::from_utf16_lossy(unsafe { r.lpServiceName.as_wide() })).collect())
+        user_names(rows.iter().map(|r| (r.ServiceStatus.dwServiceType, String::from_utf16_lossy(unsafe { r.lpServiceName.as_wide() }))))
     }
     fn start(&self, id: &str, args: &[String]) -> Result<(), u32> {
         let service = open(id, SERVICE_START)?;
@@ -118,7 +125,7 @@ pub mod fake {
     use std::collections::HashMap;
     use std::sync::Mutex;
 
-    pub struct One { pub state: &'static str, pub exit: u64, pub startup: Startup, pub stop_ms: u64, pub start_ms: u64, pub stop_error: u32, pub start_error: u32, pub ends: Option<u64>, due: Option<(u64, &'static str)> }
+    pub struct One { pub state: &'static str, pub exit: u64, pub startup: Startup, pub stop_ms: u64, pub start_ms: u64, pub stop_error: u32, pub pause_error: u32, pub start_error: u32, pub ends: Option<u64>, due: Option<(u64, &'static str)> }
     #[derive(Default)]
     pub struct Inside { pub all: HashMap<String, One>, pub users: HashMap<String, Vec<String>>, pub users_error: u32, pub calls: Vec<String>, clock: u64 }
     /// `pace` is how many real milliseconds a made-up second takes.
@@ -127,7 +134,7 @@ pub mod fake {
     impl Fake {
         /// All of them running and Manual.
         pub fn new(ids: &[&str]) -> Fake {
-            let one = || One { state: "Running", exit: 0, startup: Startup { start: Start::Manual, delayed: false }, stop_ms: 500, start_ms: 500, stop_error: 0, start_error: 0, ends: None, due: None };
+            let one = || One { state: "Running", exit: 0, startup: Startup { start: Start::Manual, delayed: false }, stop_ms: 500, start_ms: 500, stop_error: 0, pause_error: 0, start_error: 0, ends: None, due: None };
             Fake { inside: Mutex::new(Inside { all: ids.iter().map(|id| (id.to_string(), one())).collect(), ..Default::default() }), pace: 0 }
         }
         pub fn users(self, id: &str, users: &[&str]) -> Fake { self.inside.lock().unwrap().users.insert(id.into(), users.iter().map(|u| u.to_string()).collect()); self }
@@ -138,7 +145,8 @@ pub mod fake {
             i.calls.push(call);
             let clock = i.clock;
             let one = i.all.get_mut(id).ok_or(DOES_NOT_EXIST)?;
-            match error(one) { 0 => { next(one, clock); Ok(()) } e => Err(e) }
+            // 1053: no reply in time, but the service does it all the same.
+            match error(one) { 0 => { next(one, clock); Ok(()) } 1053 => { next(one, clock); Err(1053) } e => Err(e) }
         }
     }
     impl Control for Fake {
@@ -164,14 +172,25 @@ pub mod fake {
             })
         }
         fn stop(&self, id: &str) -> Result<(), u32> { self.go(format!("stop {id}"), id, |o| o.stop_error, |o, now| { o.state = "Stopping"; o.due = Some((now + o.stop_ms, "Stopped")); }) }
-        fn pause(&self, id: &str) -> Result<(), u32> { self.go(format!("pause {id}"), id, |_| 0, |o, _| o.state = "Paused") }
-        fn resume(&self, id: &str) -> Result<(), u32> { self.go(format!("resume {id}"), id, |_| 0, |o, _| o.state = "Running") }
+        fn pause(&self, id: &str) -> Result<(), u32> { self.go(format!("pause {id}"), id, |o| o.pause_error, |o, _| o.state = "Paused") }
+        fn resume(&self, id: &str) -> Result<(), u32> { self.go(format!("resume {id}"), id, |o| o.pause_error, |o, _| o.state = "Running") }
         fn set_startup(&self, id: &str, to: Startup) -> Result<(), u32> { self.go(format!("set {id} {:?} {}", to.start, to.delayed), id, |_| 0, |o, _| o.startup = to) }
         fn rest(&self, ms: u64) {
             self.inside.lock().unwrap().clock += ms;
             std::thread::sleep(Duration::from_micros(ms * self.pace));
         }
         fn elapsed(&self) -> u64 { self.inside.lock().unwrap().clock }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_driver_that_needs_the_service_is_noticed_before_anything_stops() {
+        let row = |kind, name: &str| (kind, name.to_string());
+        assert_eq!(user_names([row(SERVICE_WIN32_OWN_PROCESS, "a"), row(ENUM_SERVICE_TYPE(0xE0), "b_1")].into_iter()), Ok(vec!["a".into(), "b_1".into()]));
+        for driver in [SERVICE_KERNEL_DRIVER, SERVICE_FILE_SYSTEM_DRIVER] { assert_eq!(user_names([row(SERVICE_WIN32_OWN_PROCESS, "a"), row(driver, "d")].into_iter()), Err(DRIVER_NEEDS_IT)); }
     }
 }
 
@@ -229,6 +248,15 @@ mod real {
         assert_eq!(run(&only(), &Command { id: "SvcAppTestSlow".into(), act: Act::Stop { also: vec![] }, sure: false }, &|| said.set(said.get() + 1)), DONE);
         assert_eq!((said.get(), state("SvcAppTestSlow")), (1, "Stopped"));
         assert!((38..50).contains(&began.elapsed().as_secs()));
+    }
+    #[test]
+    #[ignore = "needs tools\\dummy.ps1"]
+    fn a_service_that_does_not_reply_is_still_restarted() {
+        assert_eq!(go("SvcAppTestSlow", args(&["block"])), DONE);
+        assert_eq!(go("SvcAppTestSlow", Act::Restart { also: vec![] }), DONE);
+        assert_eq!(state("SvcAppTestSlow"), "Running");
+        // Started again without the parameter, so this one takes the other slow way.
+        assert_eq!(go("SvcAppTestSlow", Act::Stop { also: vec![] }), DONE);
     }
     #[test]
     #[ignore = "needs tools\\dummy.ps1"]

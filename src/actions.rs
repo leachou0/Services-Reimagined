@@ -93,7 +93,7 @@ fn ended(folder: &std::path::Path, world: &impl World, command: &Value, outcome:
         Outcome::Answer(mut a) => {
             if a["kind"] == "failed" || a["kind"] == "late" {
                 let at = name(a["at"].as_str().unwrap_or(""));
-                a["text"] = json!(if a["kind"] == "late" { format!("{at} is still working on it after 5 minutes. The app stopped waiting.") } else { client::explain(a["code"].as_u64().unwrap_or(0), &at) });
+                a["text"] = json!(if a["kind"] == "late" { format!("{at} is still working on it after 5 minutes. The app stopped waiting.") } else { client::explain(a["code"].as_u64().unwrap_or(0), &at, command["do"] == "start" || command["do"] == "restart") });
                 a["stopped"] = a["stopped"].as_array().into_iter().flatten().filter_map(Value::as_str).map(name).collect();
             }
             a

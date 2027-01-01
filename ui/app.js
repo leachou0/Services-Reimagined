@@ -99,7 +99,7 @@ function removeService(s) {
   all.splice(all.indexOf(s), 1);
   byId.delete(s.id.toLowerCase());
   edits.delete(s.id.toLowerCase());
-  if (asking === s) { $('ask').close(); notify(`${s.name} was removed.`); }
+  if (asking === s && onYes) { $('ask').close(); notify(`${s.name} was removed.`); }
   if (chosen === s) { gone = true; $('rows').removeAttribute('aria-activedescendant'); $('search').removeAttribute('aria-activedescendant'); }
 }
 function draw(top) {
@@ -233,9 +233,12 @@ const isBusy = (s) => work.has(s.id.toLowerCase());
 const usersOf = (s) => Model.dependents(all, s.id).map(find).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
 /** The service the open question is about, and what a yes does. */
 let asking = null, onYes = null;
-function ask(s, q, yes) {
+/** Questions that came while another one was open. */
+const later = [];
+/** `late`: an answer brought this question, not a click. The person may be typing, so Enter must not say yes. */
+function ask(s, q, yes, late) {
   if (!q) { yes(); return; }
-  if ($('ask').open) $('ask').close();
+  if ($('ask').open) { later.push([s, q, yes]); return; }
   asking = s; onYes = yes;
   $('ask-title').textContent = q.title;
   $('ask-text').textContent = q.text;
@@ -245,10 +248,17 @@ function ask(s, q, yes) {
   $('ask-no').hidden = Boolean(q.only);
   $('ask').classList.toggle('strong', Boolean(q.strong));
   $('ask').showModal();
-  $(q.strong ? 'ask-no' : 'ask-yes').focus();
+  $(!q.only && (q.strong || late) ? 'ask-no' : 'ask-yes').focus();
 }
 // Arrives a moment late, when the next question may already be open.
-$('ask').onclose = () => { if (!$('ask').open) asking = onYes = null; };
+$('ask').onclose = () => {
+  if ($('ask').open) return;
+  asking = onYes = null;
+  // Questions about a removed service are dropped. A list of stopped services is always shown.
+  while (later.length && !$('ask').open) { const [s, q, yes] = later.shift(); if (q.only || find(s.id)) ask(s, q, yes, true); }
+};
+// Holding Enter on a button opens a question and must not answer it too.
+$('ask').addEventListener('keydown', (e) => { if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault(); });
 $('ask-no').onclick = () => $('ask').close();
 $('ask-yes').onclick = () => { const yes = onYes; $('ask').close(); asking = onYes = null; yes?.(); };
 function send(s, message) {
@@ -265,9 +275,9 @@ function perform(act, s, args) {
   const users = ['stop', 'restart'].includes(act) ? usersOf(s).filter(Model.live) : [];
   askAndSend(act, s, users, args);
 }
-function askAndSend(act, s, users, args) {
+function askAndSend(act, s, users, args, late) {
   const q = Actions.question(act, s, { users, guard: GUARD });
-  ask(s, q, () => send(s, { do: act, id: s.id, ...(args ? { args } : {}), also: users.map((u) => u.id), sure: Boolean(q?.strong) }));
+  ask(s, q, () => send(s, { do: act, id: s.id, ...(args ? { args } : {}), also: users.map((u) => u.id), sure: Boolean(q?.strong) }), late);
 }
 function changeStartup(s, to, seen, undoes) {
   const q = to.start === 'Disabled' ? Actions.question('disable', s, { users: usersOf(s), guard: GUARD }) : null;
@@ -330,14 +340,14 @@ function onAnswer({ id, do: what, to, undoes, answer: a }) {
   const before = s.state;
   if (a.kind === 'done' && what === 'startup') { Object.assign(s, to); edits.delete(id.toLowerCase()); }
   fillRow(s); redraw();
-  const again = (q, more) => ask(s, q, () => send(s, { ...sent, ...more }));
+  const again = (q, more) => ask(s, q, () => send(s, { ...sent, ...more }), true);
   switch (a.kind) {
     case 'done':
       if (what === 'startup') notify(undoes ? `${s.name} is back to ${startLabel(to)}.` : `${s.name}: ${startLabel(to)}.${to.start === 'Disabled' && before !== 'Stopped' ? ' It keeps running until it stops.' : ''}`);
       else if (a.exit === 0) notify(`${s.name} started and ended again by itself. Some services do that when there is nothing to do.`);
       else notify(`${s.name} ${{ start: 'started', stop: 'stopped', pause: 'paused', resume: 'resumed', restart: 'restarted' }[what]}.`);
       break;
-    case 'also': askAndSend(what, s, a.users.map((u) => find(u) ?? { id: u, name: u }).sort((x, y) => x.name.localeCompare(y.name))); break;
+    case 'also': askAndSend(what, s, a.users.map((u) => find(u) ?? { id: u, name: u }).sort((x, y) => x.name.localeCompare(y.name)), undefined, true); break;
     case 'sure': again({ title: 'Are you sure?', text: GUARD[id.toLowerCase()] ?? 'Windows needs this service, or one that stops with it.', list: [], yes: 'Continue', strong: true }, { sure: true }); break;
     case 'changed':
       if (same(a.now, sent.to)) { edits.delete(id.toLowerCase()); Object.assign(s, a.now); fillRow(s); redraw(); notify(`${s.name} is already ${startLabel(a.now)}.`); break; }

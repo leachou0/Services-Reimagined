@@ -45,7 +45,7 @@ static FIRST: LazyLock<Result<Vec<Service>, String>> = LazyLock::new(|| { let l 
 /// The slower part follows right behind it, so it is usually ready by the time the page asks.
 static REST: LazyLock<HashMap<String, Detail>> = LazyLock::new(|| { let d = FIRST.as_deref().map(reader::details).unwrap_or_default(); mark("details read"); d });
 /// What the page shows now. Menu and export look things up here, so they never use a path the page sends.
-static NOW: LazyLock<Mutex<(Vec<Service>, HashMap<String, Detail>)>> = LazyLock::new(Mutex::default);
+static NOW: LazyLock<Mutex<(Vec<Service>, HashMap<String, Detail>)>> = LazyLock::new(|| Mutex::new((FIRST.clone().unwrap_or_default(), HashMap::new())));
 fn now() -> MutexGuard<'static, (Vec<Service>, HashMap<String, Detail>)> { NOW.lock().unwrap_or_else(|e| e.into_inner()) }
 
 /// What other threads and the page ask of the window.
@@ -248,5 +248,13 @@ fn main() {
     let measure = args.iter().position(|a| a == "--measure").and_then(|i| args.get(i + 1)).cloned();
     if let Err(e) = run(measure) {
         unsafe { MessageBoxW(None, &HSTRING::from(e), &HSTRING::from(APP_NAME), MB_ICONERROR); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn services_are_known_before_their_details_are() {
+        assert!(!super::now().0.is_empty());
     }
 }
