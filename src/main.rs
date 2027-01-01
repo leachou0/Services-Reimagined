@@ -18,6 +18,7 @@ mod reader;
 mod setting;
 mod setup;
 mod trust;
+mod update;
 mod shell;
 mod watch;
 
@@ -39,6 +40,7 @@ use tao::{
 use watch::{Job, Keeper};
 use windows::Win32::Foundation::{COLORREF, HWND};
 use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
+use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
 use windows::core::HSTRING;
 use wry::{NewWindowResponse, WebContext, WebViewBuilder, WebViewBuilderExtWindows, http::Response};
@@ -261,6 +263,12 @@ fn run(measure: Option<String>) -> Result<(), String> {
                     "folder" => open_folder(to.clone(), message["id"].as_str().unwrap_or("")),
                     "open" => { let (to, name) = (to.clone(), message["what"].as_str().unwrap_or("").to_string()); std::thread::spawn(move || if let Err(e) = shell::open_link(&name) { notify(&to, &e); }); }
                     "commands" | "set_commands" => { let (to, on) = (to.clone(), message["on"].as_bool()); std::thread::spawn(move || run_in_page(&to, "onCommands", &commands::answer(on))); }
+                    "check_update" => { let to = to.clone(); std::thread::spawn(move || run_in_page(&to, "onUpdate", &match update::check() {
+                        Ok(version) => json!({ "version": version, "installed": install::is_installed() }),
+                        Err(e) => json!({ "problem": install::explain(install::trouble(e).0) }),
+                    })); }
+                    "update" => { let to = to.clone(); std::thread::spawn(move || run_in_page(&to, "onUpdated", &setup::carry_out("--update-files", owner))); }
+                    "reopen" => match install::open() { Ok(()) => *flow = ControlFlow::Exit, Err(e) => notify(&to, &format!("The new version is installed, but did not open. {e}")) },
                     "export" => export(to.clone(), owner, &message),
                     "frame" => if let Some(new) = message["color"].as_str().and_then(page::color).filter(|c| *c != shade) {
                         shade = new;
@@ -279,12 +287,15 @@ fn run(measure: Option<String>) -> Result<(), String> {
     })
 }
 fn main() {
+    // The setup usually runs from Downloads, where any website can leave a file. So libraries come from System32 only.
+    // The linker flag in .cargo/config.toml covers those that load before this line, this one those that Windows loads later.
+    if unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) }.is_err() { return; }
     let args: Vec<String> = std::env::args().collect();
     // First of all, so that nothing else ever runs with admin rights.
     if args.get(1).is_some_and(|a| a == "--helper") { return if let [_, _, name, window] = &args[..] { helper::main(name, window) }; }
     // The setup's part with admin rights. The number says how it went.
-    if let [_, what, window] = &args[..] && matches!(what.as_str(), "--install-files" | "--remove-files") {
-        std::process::exit(install::work(what == "--install-files", window.parse().unwrap_or(0)) as i32);
+    if let [_, what, window] = &args[..] && let Some(job) = match what.as_str() { "--install-files" => Some(install::Job::Install), "--remove-files" => Some(install::Job::Remove), "--update-files" => Some(install::Job::Update), _ => None } {
+        std::process::exit(install::work(job, window.parse().unwrap_or(0)) as i32);
     }
     let mode = std::env::current_exe().map_or(install::Mode::App, |exe| install::mode(&exe, args.get(1).map(String::as_str)));
     if mode != install::Mode::App { return fail(setup::run(mode)); }

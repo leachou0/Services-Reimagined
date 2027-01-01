@@ -1,2 +1,2 @@
 [target.x86_64-pc-windows-msvc]
-rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800", "-C", "link-arg=/DELAYLOAD:netapi32.dll", "-C", "link-arg=delayimp.lib", "-C", "link-arg=/IGNORE:4199"]

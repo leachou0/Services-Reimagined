@@ -47,9 +47,9 @@ const PC = [
 ];
 const page = () => {
   const text = (f) => file(`ui/${f}`).toString('utf8');
-  const parts = { STYLE: text('base.css') + text('app.css'), THEME: text('theme.js'), APP: text('model.js') + text('actions.js') + text('settings.js') + text('app.js'), VERSION: file('Cargo.toml').toString().match(/^version = "(.+?)"/m)[1], GUARD: '{}', LIST: JSON.stringify(PC.map((s) => s.service)) };
+  const parts = { STYLE: text('base.css') + text('app.css'), THEME: text('theme.js'), APP: text('model.js') + text('actions.js') + text('settings.js') + text('app.js') + text('update.js'), VERSION: file('Cargo.toml').toString().match(/^version = "(.+?)"/m)[1], GUARD: '{}', LIST: JSON.stringify(PC.map((s) => s.service)) };
   let out = text('index.html').replaceAll(' nonce="%%NONCE%%"', '');
-  for (const [name, value] of Object.entries(parts)) out = out.replace(`%%${name}%%`, () => value);
+  for (const [name, value] of Object.entries(parts)) out = out.replaceAll(`%%${name}%%`, () => value);
   return out;
 };
 

@@ -18,9 +18,9 @@ const on = { state: 'Running', pid: 5, can_stop: true };
 const D = (more) => ({ about: 'Does things.', file: '', maker: 'Acme', triggers: 0, recovery: { reset: 0, steps: [], program: '', message: '', on_errors: false }, ...more });
 const LIST = [S('Base', on), S('User', { ...on, needs: ['Base'] }), S('Far', { ...on, needs: ['User'] }), S('Idle'), S('Off', { start: 'Disabled' }), S('Nerve', on), S('Mine', { per_user: true }), S('Evil', { ...on, name: '</script><img src=x onerror=alert(1)>' })];
 const html = (list) => {
-  const parts = { STYLE: ui('base.css') + ui('app.css'), THEME: ui('theme.js'), APP: ui('model.js') + ui('actions.js') + ui('settings.js') + ui('app.js'), VERSION: '9.8.7', GUARD: JSON.stringify({ nerve: 'The network may stop working.' }), LIST: JSON.stringify(list).replaceAll('<', '\\u003c') };
+  const parts = { STYLE: ui('base.css') + ui('app.css'), THEME: ui('theme.js'), APP: ui('model.js') + ui('actions.js') + ui('settings.js') + ui('app.js') + ui('update.js'), VERSION: '9.8.7', GUARD: JSON.stringify({ nerve: 'The network may stop working.' }), LIST: JSON.stringify(list).replaceAll('<', '\\u003c') };
   let out = ui('index.html').replaceAll(' nonce="%%NONCE%%"', '');
-  for (const [name, text] of Object.entries(parts)) out = out.replace(`%%${name}%%`, () => text);
+  for (const [name, text] of Object.entries(parts)) out = out.replaceAll(`%%${name}%%`, () => text);
   return out;
 };
 const setup = (what) => {
@@ -59,7 +59,7 @@ const visit = async (where) => { await cdp('Page.navigate', { url: home + where 
 const fresh = async () => { await visit('/'); await call('onDetails', Object.fromEntries(LIST.map((s) => [s.id, D({ file: `C:\\${s.id}.dll` })]))); };
 const shot = async (name) => { if (!shots) return; fs.mkdirSync(shots, { recursive: true }); await sleep(300); fs.writeFileSync(path.join(shots, `${name}.png`), Buffer.from((await cdp('Page.captureScreenshot')).data, 'base64')); };
 await cdp('Runtime.enable'); await cdp('Page.enable');
-await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'window.sent = []; window.ipc = { postMessage: (m) => sent.push(JSON.parse(m)) };' });
+await cdp('Page.addScriptToEvaluateOnNewDocument', { source: 'if (!sessionStorage.looks) localStorage.setItem("updates", "false"); window.sent = []; window.ipc = { postMessage: (m) => sent.push(JSON.parse(m)) };' });
 
 // ---- List and details ----
 await fresh();
@@ -498,7 +498,7 @@ const page = () => js('[...document.querySelectorAll("#settings .page:not([hidde
 const go = (name) => js(`document.querySelector('#settings [data-page=${name}]').click()`);
 await js('$("rows").focus()'); await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: ',', code: 'Comma', windowsVirtualKeyCode: 188, modifiers: 2 }); await sleep(50);
 check('Ctrl+comma opens Settings at Appearance', [await js('$("settings").open'), await page()], [true, 'page-appearance']);
-check('the pages are in order, About last', await js('[...document.querySelectorAll("#settings nav b")].map((b) => b.textContent)'), ['Appearance', 'Keyboard', 'Run Command', 'Other apps', 'About']);
+check('the pages are in order, About last', await js('[...document.querySelectorAll("#settings nav b")].map((b) => b.textContent)'), ['Appearance', 'Keyboard', 'Run Command', 'Updates', 'Other apps', 'About']);
 check('About sits at the bottom', await js('(() => { const n = $("settings").querySelector("nav").getBoundingClientRect(), b = document.querySelector("[data-page=about]").getBoundingClientRect(); return n.bottom - b.bottom < 12; })()'));
 await js('document.querySelectorAll("#modes input")[0].click()'); const clicked = Date.now(); // the fade begins with a later frame
 while (await js('document.documentElement.dataset.theme') !== 'light' && Date.now() - clicked < 2000) await sleep(10);
@@ -529,6 +529,34 @@ check('the link opens outside', [await sent(), await js('location.pathname')], [
 await js('$("close-settings").click()'); await js('openSettings()');
 check('it opens again where it was', await page(), 'page-about');
 await js('$("close-settings").click(); localStorage.clear()');
+
+// ---- Updates ----
+await fresh(); await js('localStorage.clear()');
+const told = async () => (await js('sent.splice(0)')).filter((m) => ['check_update', 'update', 'reopen', 'open'].includes(m.do));
+const notice = () => js('[$("update").hidden, $("update-title").textContent, $("update-text").textContent, $("update-now").textContent]');
+await told(); check('there is no notice at first', (await notice())[0]);
+await call('onUpdate', { problem: 'GitHub could not be reached.' }); check('a look that failed by itself says nothing', (await notice())[0]);
+await call('onUpdate', { version: '9.9.0', installed: true }); check('a new version is offered', await notice(), [false, 'Update available', 'Version 9.9.0 is ready.', 'Update now']); await shot('update-offer');
+await js('$("update-news").click()'); check('what is new opens by name', await told(), [{ do: 'open', what: 'release' }]);
+await js('$("update-later").click()'); check('later hides it', (await notice())[0]);
+await call('onUpdate', { version: '9.9.0', installed: true }); check('and it stays away for now', (await notice())[0]);
+await call('onUpdate', { version: '9.9.1', installed: true }); check('but not for a still newer one', (await notice())[2], 'Version 9.9.1 is ready.');
+await js('work.set("base", {}); $("update-now").click()'); check('not during a change', [await told(), (await notice())[1]], [[], 'Update available']);
+await js('work.clear(); $("update-now").click()'); check('the update is asked for once', [await told(), (await notice())[1], await js('$("update-now").offsetParent === null')], [[{ do: 'update' }], 'Updating', true]); await shot('update-working');
+await call('onUpdate', { version: null, installed: true }); check('a look meanwhile changes nothing', (await notice())[1], 'Updating');
+await call('onUpdated', { declined: true }); check('No to Windows is said', (await notice()).slice(1), ['Update available', 'Windows got no permission, so nothing was changed.', 'Update now']);
+await js('$("update-now").click()'); await told(); await call('onUpdated', { problem: '<b>It failed.</b>' }); check('a failed update can be tried again', (await notice()).slice(1), ['Update failed', '<b>It failed.</b>', 'Try again']);
+await js('$("update-now").click()'); await told(); await js('work.set("base", {})'); await call('onUpdated', { done: true }); await sleep(250); check('it waits for a change to end', await told(), []);
+await js('work.clear()'); await sleep(250); check('then the new version opens', await told(), [{ do: 'reopen' }]);
+await fresh(); await js('openSettings(); document.querySelector("#settings [data-page=updates]").click(); sent.splice(0)');
+await js('$("check-update").click()'); check('check now asks', [await told(), await js('[$("check-update").disabled, $("check-text").textContent]')], [[{ do: 'check_update' }], [true, 'Checking']]);
+await call('onUpdate', { version: null, installed: true }); check('the latest version is said', await js('[$("check-update").disabled, $("check-text").textContent]'), [false, 'You have the latest version.']); await shot('settings-updates');
+await js('$("check-update").click()'); await call('onUpdate', { problem: 'GitHub could not be reached.' }); check('a failure is said when asked', await js('$("check-text").textContent'), 'GitHub could not be reached.');
+await js('$("check-update").click()'); await call('onUpdate', { version: '9.9.1', installed: false }); check('asking brings a put off version back, and a copy that is not installed gets the download page', await notice(), [false, 'Update available', 'Version 9.9.1 is ready.', 'Download']);
+await told(); await js('$("update-now").click()'); check('which opens in the browser', await told(), [{ do: 'open', what: 'release' }]);
+await js('sessionStorage.looks = 1; localStorage.clear(); $("auto-updates").checked = true; $("auto-updates").click()'); await visit('/'); await sleep(3300); check('switched off, it never looks by itself', [await told(), await js('$("auto-updates").checked')], [[], false]);
+await js('localStorage.clear()'); await visit('/'); await sleep(3300); check('otherwise it looks soon after the start', await told(), [{ do: 'check_update' }]);
+await js('sessionStorage.clear(); localStorage.clear()');
 
 // ---- Setup window ----
 await cdp('Emulation.setDeviceMetricsOverride', { width: 440, height: 380, deviceScaleFactor: 2, mobile: false });

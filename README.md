@@ -31,6 +31,7 @@
 - **Live.** Changes appear within about a second.
 - **Export.** Save the list as CSV or text.
 - **Opens with `svc`.** Press Win+R and type `svc`, if you turn that on. See [Run Command](#run-command).
+- **Updates itself.** When a new version is out, choose **Update now** or **Later**. See [Updates](#updates).
 - **Themes.** Light, dark or the same as Windows, with six accent colors or your own.
 - **Small.** About 1.3 MB, written in Rust.
 
@@ -119,6 +120,12 @@ This filter goes by the digital signature of each file, because anybody can fake
 
 The check uses no network, so it does not notice a certificate that was withdrawn. If a service gets another DLL while the app is open, press <kbd>F5</kbd> to check the new one.
 
+### Updates
+
+The app asks GitHub for a newer version when it opens, and every six hours while it stays open. **Later** hides the notice for a day. You can turn this off under **Settings > Updates**, or check yourself there.
+
+When you press **Update now**, Windows asks for permission. The part with admin rights downloads the new version itself and compares it with the SHA-256 that GitHub lists, before it replaces anything. That protects the download. It does not protect against someone who takes over the GitHub account. It never installs an older version. A copy that was not installed by the setup opens the download page instead.
+
 ### Settings
 
 Open **Settings** at the bottom left to pick a theme and an accent color.
@@ -134,9 +141,11 @@ Open **Settings** at the bottom left to pick a theme and an accent color.
 
 **Keep the app in a safe folder.** The setup does that for you. Without it, use a folder that only admins can write to, such as `Program Files`. In a folder like Downloads, another program could replace the file, and you would then give admin rights to the wrong program.
 
+**What it cannot stop.** A harmful program that already runs under your Windows account can also control the windows of other programs. While the part with admin rights is running, it could use this app to get those rights. The short life of that part limits this. Windows' own User Account Control has the same limit.
+
 **Passwords are never kept.** A password goes to the part with admin rights and from there to Windows. It is never written down. Neither are start parameters.
 
-**Nothing is sent anywhere.** The app has no account and no tracking, and does not go online. It keeps its settings, the list of changes and the snapshots in `%LOCALAPPDATA%\ServicesApp` on your computer.
+**Nothing about you is sent anywhere.** The app has no account and no tracking. It goes online only to look for updates on GitHub, and sends nothing about you or your services. It keeps its settings, the list of changes and the snapshots in `%LOCALAPPDATA%\ServicesApp` on your computer.
 
 The settings of per-user services, such as `CDPUserSvc_1a2b3`, are shown but cannot be changed here.
 

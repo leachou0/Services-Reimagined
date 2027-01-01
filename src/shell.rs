@@ -43,7 +43,7 @@ pub fn show_in_folder(file: &str) -> std::result::Result<(), String> {
 
 /// The pages this app can open, by name. The page never sends an address.
 pub fn link(name: &str) -> Option<&'static str> {
-    match name { "author" => Some("https://guns.lol/leachou0"), "tinderust" => Some("https://github.com/leachou0/Tinderust"), _ => None }
+    match name { "author" => Some("https://guns.lol/leachou0"), "tinderust" => Some("https://github.com/leachou0/Tinderust"), "release" => Some("https://github.com/leachou0/Services-Reimagined/releases/latest"), _ => None }
 }
 /// Opens one of them in the browser. Can take a moment, so never call it on the window's thread.
 pub fn open_link(name: &str) -> std::result::Result<(), String> {

@@ -16,11 +16,8 @@ use windows::Win32::UI::Shell::IsUserAnAdmin;
 use wry::{NewWindowResponse, WebContext, WebViewBuilder, http::Response};
 
 /// Asks for admin rights, waits for the work to end, and says what became of it.
-fn carry_out(install: bool, owner: isize) -> Value {
-    // Said before Windows asks, not after. The part with admin rights looks again.
-    if install::is_open() { return json!({ "problem": install::explain(install::OPEN.0) }); }
-    let parameters = format!("{} {}", if install { "--install-files" } else { "--remove-files" }, std::process::id());
-    match elevate(owner, &parameters).map(|p| p.ended()) {
+pub fn carry_out(what: &str, owner: isize) -> Value {
+    match elevate(owner, &format!("{what} {}", std::process::id())).map(|p| p.ended()) {
         Ok(Some(0)) => json!({ "done": true }),
         Ok(code) => json!({ "problem": install::explain(code.unwrap_or(0)) }),
         Err(NoStart::Declined) => json!({ "declined": true }),
@@ -82,7 +79,8 @@ pub fn run(mode: Mode) -> Result<(), String> {
                         working = true;
                         let (to, data) = (to.clone(), message["data"] == true);
                         std::thread::spawn(move || {
-                            let mut answer = carry_out(install, owner);
+                            // Said before Windows asks, not after. The part with admin rights looks again.
+                            let mut answer = if install::is_open() { json!({ "problem": install::explain(install::OPEN.0) }) } else { carry_out(if install { "--install-files" } else { "--remove-files" }, owner) };
                             let done = answer["done"] == true;
                             if done && install {
                                 // The app gets the rights of this window. If someone started the setup as admin, it is better opened from the Start menu.
