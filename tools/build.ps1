@@ -5,8 +5,9 @@ param([switch]$Test, [string]$Target = "$env:TEMP\services-app-build")
 $root = Split-Path $PSScriptRoot
 $env:PATH = "$env:USERPROFILE\.rustup\toolchains\stable-x86_64-pc-windows-msvc\bin;$env:USERPROFILE\.cargo\bin;$env:PATH"
 $env:CARGO_TARGET_DIR = $Target
-# Keeps the user name out of the exe. This replaces the flags in .cargo\config.toml, so crt-static is repeated here.
-$env:CARGO_ENCODED_RUSTFLAGS = ('-Ctarget-feature=+crt-static', "--remap-path-prefix=$env:USERPROFILE=home", "--remap-path-prefix=$root=app") -join [char]0x1f
+# Keeps the user name out of the exe. This replaces the flags in .cargo\config.toml, so they are repeated here.
+# DEPENDENTLOADFLAG: libraries come from System32 only, never from the folder the exe is in. The helper runs as admin.
+$env:CARGO_ENCODED_RUSTFLAGS = ('-Ctarget-feature=+crt-static', '-Clink-arg=/DEPENDENTLOADFLAG:0x800', "--remap-path-prefix=$env:USERPROFILE=home", "--remap-path-prefix=$root=app") -join [char]0x1f
 Push-Location $root
 try {
     if ($Test) {
@@ -14,6 +15,8 @@ try {
         if ($LASTEXITCODE) { throw 'Rust tests failed' }
         $js = @(Get-ChildItem tests -Filter *.test.js -ErrorAction SilentlyContinue | ForEach-Object FullName)
         if ($js) { node --test $js; if ($LASTEXITCODE) { throw 'JavaScript tests failed' } }
+        node tests\page.mjs
+        if ($LASTEXITCODE) { throw 'page checks failed' }
         'all tests passed'
     } else {
         cargo build --release --message-format short

@@ -21,7 +21,7 @@ use tao::{
     platform::windows::{WindowBuilderExtWindows, WindowExtWindows},
     window::{ResizeDirection, Window, WindowBuilder},
 };
-use watch::Keeper;
+use watch::{Job, Keeper};
 use windows::Win32::Foundation::{COLORREF, HWND};
 use windows::Win32::Graphics::Dwm::{DWMWA_BORDER_COLOR, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DwmSetWindowAttribute};
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MessageBoxW};
@@ -70,9 +70,9 @@ fn resize(window: &Window, edge: &str) {
     let _ = window.drag_resize_window(edge);
 }
 
-/// The page is up. Sends the details, then keeps it current. `jobs` asks for a reload, true for a full one.
+/// The page is up. Sends the details, then keeps it current. `jobs` asks for more than the look once a second.
 /// This is the only thread that changes what the page shows, so nothing arrives out of order.
-fn page_ready(to: Proxy, resting: Arc<AtomicBool>, jobs: Receiver<bool>) {
+fn page_ready(to: Proxy, resting: Arc<AtomicBool>, jobs: Receiver<Job>) {
     std::thread::spawn(move || {
         // If the first read failed this starts empty, and the first look that works brings every service.
         let mut keeper = Keeper::new(watch::Windows, FIRST.clone().unwrap_or_default(), REST.clone());
@@ -81,10 +81,17 @@ fn page_ready(to: Proxy, resting: Arc<AtomicBool>, jobs: Receiver<bool>) {
         run_in_page(&to, "onDetails", &watch::details_json(&keeper.details));
         loop {
             let messages = match jobs.recv_timeout(Duration::from_secs(1)) {
-                Ok(first) => match keeper.reload(jobs.try_iter().fold(first, |all, one| all | one)) {
-                    Ok(message) => vec![message],
-                    Err(e) => { notify(&to, &format!("Windows did not return the services. {e}")); continue }
-                },
+                Ok(first) => {
+                    // Several at once become one: the largest of them.
+                    let size = |j: &Job| match j { Job::Look => 0, Job::Reload { fully: false } => 1, Job::Reload { fully: true } => 2 };
+                    match std::iter::once(first).chain(jobs.try_iter()).max_by_key(size) {
+                        Some(Job::Reload { fully }) => match keeper.reload(fully) {
+                            Ok(message) => vec![message],
+                            Err(e) => { notify(&to, &format!("Windows did not return the services. {e}")); continue }
+                        },
+                        _ => keeper.tick(),
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) if resting.load(Ordering::Relaxed) => continue,
                 Err(RecvTimeoutError::Timeout) => keeper.tick(),
                 Err(RecvTimeoutError::Disconnected) => return,
@@ -174,7 +181,7 @@ fn run(measure: Option<String>) -> Result<(), String> {
 
     let owner = window.hwnd() as isize;
     let resting = Arc::new(AtomicBool::new(false));
-    let (reload, jobs) = channel::<bool>();
+    let (reload, jobs) = channel::<Job>();
     let (mut waiting, mut looked) = (Some(jobs), Instant::now());
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
@@ -185,7 +192,7 @@ fn run(measure: Option<String>) -> Result<(), String> {
                 let _ = webview.evaluate_script(&format!("document.documentElement.classList.toggle('maximized', {})", window.is_maximized()));
             }
             // Settings may have been changed in another program meanwhile.
-            Event::WindowEvent { event: WindowEvent::Focused(true), .. } if waiting.is_none() && looked.elapsed() > Duration::from_secs(5) => { looked = Instant::now(); let _ = reload.send(false); }
+            Event::WindowEvent { event: WindowEvent::Focused(true), .. } if waiting.is_none() && looked.elapsed() > Duration::from_secs(5) => { looked = Instant::now(); let _ = reload.send(Job::Reload { fully: false }); }
             Event::UserEvent(Ask::Run(script)) => { let _ = webview.evaluate_script(&script); }
             Event::UserEvent(Ask::Page(message)) => {
                 let message: Value = serde_json::from_str(&message).unwrap_or_default();
@@ -195,7 +202,7 @@ fn run(measure: Option<String>) -> Result<(), String> {
                     "maximize" => window.set_maximized(!window.is_maximized()),
                     "resize" => resize(&window, message["edge"].as_str().unwrap_or("")),
                     "ready" => if let Some(jobs) = waiting.take() { looked = Instant::now(); page_ready(to.clone(), resting.clone(), jobs); },
-                    "reload" => { let _ = reload.send(true); }
+                    "reload" => { let _ = reload.send(Job::Reload { fully: true }); }
                     "copy" => copy(&to, owner, &message),
                     "folder" => open_folder(to.clone(), message["id"].as_str().unwrap_or("")),
                     "export" => export(to.clone(), owner, &message),

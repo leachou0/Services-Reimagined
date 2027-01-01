@@ -199,7 +199,7 @@ function onDetails(details) {
   drawn().then(() => { tell('mark', { name: 'details ready' }); tell('measure'); });
 }
 function onChange({ changed, removed }) {
-  for (const c of changed) { const s = find(c.id); if (s) { s.state = c.state; s.pid = c.pid; fillRow(s); } }
+  for (const c of changed) { const s = find(c.id); if (s) { Object.assign(s, c); fillRow(s); } }
   for (const id of removed) { const s = find(id); if (s) removeService(s); }
   redraw();
 }

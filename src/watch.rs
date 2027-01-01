@@ -27,6 +27,9 @@ pub fn diff(old: &[State], new: &[State]) -> Change {
     out.removed = old.iter().filter(|s| before.contains_key(s.id.as_str())).map(|s| s.id.clone()).collect();
     out
 }
+/// What the page or a finished action asks of the thread that keeps the list.
+#[derive(Clone, Copy)]
+pub enum Job { Look, Reload { fully: bool } }
 /// Where the facts come from. Tests use their own.
 pub trait Source {
     fn list(&self) -> Result<Vec<Service>, String>;
@@ -54,12 +57,12 @@ impl<S: Source> Keeper<S> {
     /// Looks for changes since the last answer.
     pub fn tick(&mut self) -> Vec<Message> {
         let Ok(new) = self.source.states() else { return Vec::new() };
-        let old: Vec<State> = self.services.iter().map(|s| State { id: s.id.clone(), state: s.state.clone(), pid: s.pid }).collect();
+        let old: Vec<State> = self.services.iter().map(|s| State { id: s.id.clone(), state: s.state.clone(), pid: s.pid, can_stop: s.can_stop, can_pause: s.can_pause }).collect();
         let change = diff(&old, &new);
         if change.is_empty() { return Vec::new(); }
         self.services.retain(|s| !change.removed.contains(&s.id));
         for id in &change.removed { self.details.remove(id); }
-        for c in &change.changed { if let Some(s) = self.services.iter_mut().find(|s| s.id == c.id) { s.state = c.state.clone(); s.pid = c.pid; } }
+        for c in &change.changed { if let Some(s) = self.services.iter_mut().find(|s| s.id == c.id) { s.state = c.state.clone(); s.pid = c.pid; s.can_stop = c.can_stop; s.can_pause = c.can_pause; } }
         let mut out = vec![("onChange", change.to_json())];
         // If this fails, the new ones are still missing here, so the next look finds them again.
         if !change.added.is_empty() && let Ok(all) = self.source.list() {
@@ -88,7 +91,7 @@ impl<S: Source> Keeper<S> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn s(id: &str, state: &str, pid: u32) -> State { State { id: id.into(), state: state.into(), pid } }
+    fn s(id: &str, state: &str, pid: u32) -> State { State { id: id.into(), state: state.into(), pid, ..Default::default() } }
     #[test]
     fn same_count_but_other_services_is_noticed() {
         let c = diff(&[s("a", "Running", 1), s("b", "Stopped", 0)], &[s("a", "Running", 1), s("c", "Stopped", 0)]);
@@ -98,10 +101,21 @@ mod tests {
     fn a_restart_between_looks_is_noticed_by_its_pid() {
         assert_eq!(diff(&[s("a", "Running", 1)], &[s("a", "Running", 2)]).changed.len(), 1);
     }
+    #[test]
+    fn a_service_that_starts_to_accept_stop_is_a_change() {
+        let (a, mut b) = (s("a", "Running", 1), s("a", "Running", 1));
+        b.can_stop = true;
+        assert_eq!(diff(&[a], std::slice::from_ref(&b)).changed.len(), 1);
+        let mut k = keeper(vec![s("a", "Running", 1)]);
+        *k.source.now.borrow_mut() = vec![b];
+        k.tick();
+        assert!(k.services[0].can_stop);
+        assert!(k.tick().is_empty());
+    }
     /// Answers from a script: what the services are at each moment.
     struct Fake { now: std::cell::RefCell<Vec<State>>, during_details: std::cell::RefCell<Option<Vec<State>>> }
     impl Source for Fake {
-        fn list(&self) -> Result<Vec<Service>, String> { Ok(self.now.borrow().iter().map(|s| Service { id: s.id.clone(), state: s.state.clone(), pid: s.pid, ..Default::default() }).collect()) }
+        fn list(&self) -> Result<Vec<Service>, String> { Ok(self.now.borrow().iter().map(|s| Service { id: s.id.clone(), state: s.state.clone(), pid: s.pid, can_stop: s.can_stop, can_pause: s.can_pause, ..Default::default() }).collect()) }
         fn states(&self) -> Result<Vec<State>, String> { Ok(self.now.borrow().clone()) }
         fn details(&self, all: &[Service]) -> HashMap<String, Detail> {
             if let Some(next) = self.during_details.borrow_mut().take() { *self.now.borrow_mut() = next; }

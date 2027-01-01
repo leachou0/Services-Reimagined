@@ -18,6 +18,10 @@ pub struct Service {
     pub name: String,
     pub state: String,
     pub pid: u32,
+    pub can_stop: bool,
+    pub can_pause: bool,
+    /// Windows makes a copy of it for each user.
+    pub per_user: bool,
     pub start: Option<Start>,
     pub delayed: bool,
     pub path: String,
@@ -29,7 +33,8 @@ pub struct Service {
 impl Service {
     pub fn to_json(&self) -> Value {
         json!({ "id": self.id, "name": self.name, "state": self.state, "pid": self.pid, "start": self.start.map(|s| format!("{s:?}")), "delayed": self.delayed,
-            "path": self.path, "account": self.account, "needs": self.needs, "problem": self.problem })
+            "path": self.path, "account": self.account, "needs": self.needs, "problem": self.problem,
+            "can_stop": self.can_stop, "can_pause": self.can_pause, "per_user": self.per_user })
     }
 }
 #[derive(Clone, Debug, Default)]
@@ -55,10 +60,10 @@ impl Detail {
             "recovery": self.recovery.as_ref().map(|r| json!({ "reset": r.reset, "actions": r.actions })) })
     }
 }
-#[derive(Clone, Debug, PartialEq)]
-pub struct State { pub id: String, pub state: String, pub pid: u32 }
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct State { pub id: String, pub state: String, pub pid: u32, pub can_stop: bool, pub can_pause: bool }
 impl State {
-    pub fn to_json(&self) -> Value { json!({ "id": self.id, "state": self.state, "pid": self.pid }) }
+    pub fn to_json(&self) -> Value { json!({ "id": self.id, "state": self.state, "pid": self.pid, "can_stop": self.can_stop, "can_pause": self.can_pause }) }
 }
 
 /// A service or manager handle that closes itself.
@@ -93,8 +98,18 @@ fn bytes(buffer: &mut [u64]) -> &mut [u8] {
     unsafe { std::slice::from_raw_parts_mut(buffer.as_mut_ptr().cast(), buffer.len() * 8) }
 }
 
-/// Display name and state of every service, in one call. Cheap enough to repeat.
-fn enumerate(manager: &Handle) -> Result<Vec<(String, State)>, String> {
+pub fn state_name(state: SERVICE_STATUS_CURRENT_STATE) -> &'static str {
+    match state {
+        SERVICE_RUNNING => "Running", SERVICE_STOPPED => "Stopped", SERVICE_PAUSED => "Paused",
+        SERVICE_START_PENDING => "Starting", SERVICE_STOP_PENDING => "Stopping",
+        SERVICE_PAUSE_PENDING => "Pausing", SERVICE_CONTINUE_PENDING => "Resuming", _ => "Unknown",
+    }
+}
+/// Whether it can be stopped, and whether it can be paused.
+pub fn accepts(controls: u32) -> (bool, bool) { (controls & SERVICE_ACCEPT_STOP != 0, controls & SERVICE_ACCEPT_PAUSE_CONTINUE != 0) }
+
+/// Display name, state and whether it is per user, of every service, in one call. Cheap enough to repeat.
+fn enumerate(manager: &Handle) -> Result<Vec<(String, State, bool)>, String> {
     let mut buffer = vec![0u64; 32 * 1024];
     let (mut out, mut resume) = (Vec::new(), 0u32);
     loop {
@@ -106,12 +121,9 @@ fn enumerate(manager: &Handle) -> Result<Vec<(String, State)>, String> {
         let rows = unsafe { std::slice::from_raw_parts(buffer.as_ptr().cast::<ENUM_SERVICE_STATUS_PROCESSW>(), count as usize) };
         for row in rows {
             let s = &row.ServiceStatusProcess;
-            let state = match s.dwCurrentState {
-                SERVICE_RUNNING => "Running", SERVICE_STOPPED => "Stopped", SERVICE_PAUSED => "Paused",
-                SERVICE_START_PENDING => "Starting", SERVICE_STOP_PENDING => "Stopping",
-                SERVICE_PAUSE_PENDING => "Pausing", SERVICE_CONTINUE_PENDING => "Resuming", _ => "Unknown",
-            };
-            out.push((text(row.lpDisplayName), State { id: text(row.lpServiceName), state: state.into(), pid: s.dwProcessId }));
+            let (can_stop, can_pause) = accepts(s.dwControlsAccepted);
+            let state = State { id: text(row.lpServiceName), state: state_name(s.dwCurrentState).into(), pid: s.dwProcessId, can_stop, can_pause };
+            out.push((text(row.lpDisplayName), state, s.dwServiceType.0 & 0xC0 != 0));
         }
         if !more { return Ok(out); }
         if count == 0 { buffer.resize(buffer.len() + needed as usize / 8 + 1, 0); }
@@ -227,8 +239,8 @@ fn template(id: &str) -> Option<&str> {
 /// Everything the list needs to appear.
 pub fn list() -> Result<Vec<Service>, String> {
     let manager = manager()?;
-    Ok(enumerate(&manager)?.into_iter().map(|(name, s)| {
-        let mut entry = Service { id: s.id, name, state: s.state, pid: s.pid, ..Default::default() };
+    Ok(enumerate(&manager)?.into_iter().map(|(name, s, per_user)| {
+        let mut entry = Service { id: s.id, name, state: s.state, pid: s.pid, can_stop: s.can_stop, can_pause: s.can_pause, per_user, ..Default::default() };
         let read = open(&manager, &entry.id, SERVICE_QUERY_CONFIG).and_then(|service| config(&service, &mut entry));
         // A service that cannot be read stays in the list and says why.
         if let Err(e) = read && !config_from_registry(&mut entry) { entry.problem = Some(e.message()); }
@@ -237,7 +249,7 @@ pub fn list() -> Result<Vec<Service>, String> {
 }
 /// State and process only, for keeping the list current.
 pub fn states() -> Result<Vec<State>, String> {
-    Ok(enumerate(&manager()?)?.into_iter().map(|(_, s)| s).collect())
+    Ok(enumerate(&manager()?)?.into_iter().map(|(_, s, _)| s).collect())
 }
 /// The slower rest: descriptions, triggers, recovery and who made the file.
 pub fn details(services: &[Service]) -> HashMap<String, Detail> {
@@ -320,6 +332,11 @@ mod tests {
         assert_eq!(program(r"\??\C:\d.exe"), r"C:\d.exe");
         assert_eq!(program(r"\SystemRoot\System32\e.exe"), format!(r"{}\System32\e.exe", std::env::var("SystemRoot").unwrap()));
         assert_eq!(program(""), "");
+    }
+    #[test]
+    fn accepted_controls_are_read() {
+        assert_eq!(accepts(SERVICE_ACCEPT_STOP | SERVICE_ACCEPT_PAUSE_CONTINUE), (true, true));
+        assert_eq!(accepts(0), (false, false));
     }
     #[test]
     fn start_numbers_from_the_registry() {
